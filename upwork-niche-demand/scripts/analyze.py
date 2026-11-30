@@ -23,6 +23,8 @@ TIER_MID = {"<5": 2.5, "5-10": 7.5, "10-15": 12.5, "15-20": 17.5, "20-50": 35.0,
 LOW_LIMIT = 15  # fewer than 15 proposals = a realistic chance to be noticed
 WEIGHTS = {"demand": 0.45, "low": 0.35, "pay": 0.20}
 MIN_SCORED = 5  # fewer ranked rows than this -> no composite score
+DECAY_FLAG = 0.20  # deepest probe >20% below the freshest one -> niche hires fast, demand under-counted
+MIN_TRACKED = 5  # fewer re-checkable tracked jobs than this -> no closure rate
 # A row is an umbrella if its group is one of these words (en/ru/uk) or it sets "umbrella": true.
 UMBRELLA_WORDS = {"umbrella", "зонтик", "зонтичная", "парасолька", "парасолькова"}
 
@@ -37,8 +39,12 @@ LABELS = {
         "legend": ("Windows/week = jobs per week with fewer than 15 proposals, where a new profile has a real chance. "
                    "Score = 45% demand (log) + 35% low-competition share + 20% hourly rate. Under the share: 90% Wilson "
                    "interval and sample size; overlapping intervals mean the difference is not proven. "
-                   "Pay medians show how many values they rest on (n). Umbrella rows and rows without a proposal sample are shown for scale and not ranked."),
+                   "Pay medians show how many values they rest on (n). Umbrella rows and rows without a proposal sample are shown for scale and not ranked. "
+                   "Jobs/week is a floor (≥): only open jobs are listed, so jobs already hired or closed are missing."),
         "title_q": "title", "new": "new", "ref": "reference row, overlaps the sub-niches, not ranked",
+        "fast": "hires fast: freshest probe used (deep probe {p}% lower), real demand is higher",
+        "closed": "{s}% of {n} tracked jobs gone in {d} days",
+        "qual": "with credible client: {s}% ({w}/wk)",
     },
     "ru": {
         "title": "Спрос на Upwork по нишам", "snapshot": "Снимок",
@@ -50,8 +56,12 @@ LABELS = {
         "legend": ("«Окна»/нед — вакансий в неделю с меньше чем 15 откликами: там у нового профиля реальный шанс. "
                    "Балл = 45% спрос (лог) + 35% доля слабой конкуренции + 20% ставка. Под долей — 90% интервал "
                    "Уилсона и размер выборки: если интервалы перекрываются, разница не доказана. "
-                   "Под медианами ставок указано число значений (n). Зонтичные строки и строки без выборки откликов показаны для масштаба и не ранжируются."),
+                   "Под медианами ставок указано число значений (n). Зонтичные строки и строки без выборки откликов показаны для масштаба и не ранжируются. "
+                   "Вакансий/нед — нижняя граница (≥): в поиске только открытые вакансии, уже нанятые и закрытые не видны."),
         "title_q": "title", "new": "новая", "ref": "справочная строка: пересекается с поднишами, не ранжируется",
+        "fast": "нанимают быстро: взята самая свежая проба (глубокая на {p}% ниже), реальный спрос выше",
+        "closed": "{s}% из {n} отслеживаемых вакансий исчезли за {d} дн.",
+        "qual": "с надёжным клиентом: {s}% ({w}/нед)",
     },
     "uk": {
         "title": "Попит на Upwork за нішами", "snapshot": "Знімок",
@@ -63,8 +73,12 @@ LABELS = {
         "legend": ("«Вікна»/тижд — вакансій на тиждень, де менше 15 відгуків: там новий профіль має реальний шанс. "
                    "Бал = 45% попит (лог) + 35% частка слабкої конкуренції + 20% ставка. Під часткою — 90% інтервал "
                    "Вілсона й розмір вибірки: якщо інтервали перетинаються, різницю не доведено. "
-                   "Під медіанами ставок указано кількість значень (n). Парасолькові рядки та рядки без вибірки відгуків показано для масштабу, вони не ранжуються."),
+                   "Під медіанами ставок указано кількість значень (n). Парасолькові рядки та рядки без вибірки відгуків показано для масштабу, вони не ранжуються. "
+                   "Вакансій/тижд — нижня межа (≥): у пошуку лише відкриті вакансії, уже найняті й закриті не видно."),
         "title_q": "title", "new": "нова", "ref": "довідковий рядок: перетинається з піднішами, не ранжується",
+        "fast": "наймають швидко: взято найсвіжішу пробу (глибока на {p}% нижча), реальний попит вищий",
+        "closed": "{s}% із {n} відстежуваних вакансій зникли за {d} дн.",
+        "qual": "з надійним клієнтом: {s}% ({w}/тижд)",
     },
 }
 
@@ -143,17 +157,55 @@ def is_low(t):
     return tier_value(t) < LOW_LIMIT
 
 
+def _utc(iso):
+    dt = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
+
+
 def weekly_velocity(points, snapshot):
-    """points: [[offset, created_iso], ...]; offset N = N jobs are newer than that one."""
-    rates = []
+    """points: [[offset, created_iso], ...]; offset N = N jobs are newer than that one.
+
+    Only open jobs are listed, so a deep probe (old job) misses everything that was hired or closed
+    since: it under-counts, and the more so the faster a niche hires. If the deepest probe is much
+    lower than the freshest one, the niche hires fast and the freshest probe is the better estimate.
+    Returns (jobs_per_week, decay_pct, fast_hiring).
+    """
+    pts = []
     for offset, iso in points:
-        dt = datetime.fromisoformat(iso.replace("Z", "+00:00"))
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        days = (snapshot - dt).total_seconds() / 86400
+        days = (snapshot - _utc(iso)).total_seconds() / 86400
         if days > 0.5:
-            rates.append(offset / days * 7)
-    return statistics.mean(rates) if rates else 0.0
+            pts.append((days, offset / days * 7))
+    pts.sort()  # youngest probe first
+    if not pts:
+        return 0.0, None, False
+    mean = statistics.mean(r for _, r in pts)
+    if len(pts) < 2 or pts[-1][0] - pts[0][0] < 2 or pts[-1][1] <= 0:
+        return mean, None, False
+    young = statistics.mean(r for d, r in pts if d - pts[0][0] <= 1)
+    decay = 1 - pts[-1][1] / young  # how far the deepest probe falls below the freshest
+    if decay > DECAY_FLAG:
+        return young, round(decay * 100), True
+    return mean, round(decay * 100), False
+
+
+def closure(cur, prev, snap, prev_snap):
+    """Share of the previous run's tracked jobs that are no longer listed (hired or closed).
+
+    prev["tracked"] and cur["seen"] hold [short_hash, created_iso] pairs (see jobhash.py). Only
+    tracked jobs at least as new as the oldest job seen now are eligible: older ones may simply sit
+    beyond the pages scanned this time.
+    """
+    tracked, seen = (prev or {}).get("tracked"), cur.get("seen")
+    if not tracked or not seen:
+        return None
+    oldest = min(_utc(c) for _, c in seen)
+    present = {h for h, _ in seen}
+    elig = [h for h, c in tracked if _utc(c) >= oldest]
+    if len(elig) < MIN_TRACKED:
+        return None
+    gone = sum(h not in present for h in elig)
+    return {"closed_share": round(gone / len(elig), 2), "closed_n": len(elig),
+            "closed_days": round((snap - prev_snap).total_seconds() / 86400, 1)}
 
 
 def wilson(k, n, z=1.645):
@@ -185,16 +237,32 @@ def parse_budgets(items):
     return hourly, fixed
 
 
-def analyze(data):
-    snap = datetime.fromisoformat(data["snapshot_date"].replace("Z", "+00:00"))
+def analyze(data, prev_data=None):
+    snap = _utc(data["snapshot_date"])
+    prev_by = {}
+    if prev_data:
+        for pn in prev_data["niches"]:
+            prev_by[pn.get("title") or pn["name"]] = pn
     rows = []
     for n in data["niches"]:
+        decay, fast = None, False
         if n.get("velocity_override") is not None:
             demand = float(n["velocity_override"])
         else:
-            demand = weekly_velocity(n.get("velocity", []), snap) * n.get("relevance", 1.0)
+            rate, decay, fast = weekly_velocity(n.get("velocity", []), snap)
+            demand = rate * n.get("relevance", 1.0)
         tiers = n.get("tiers", [])
         k = sum(is_low(t) for t in tiers)
+        # Optional parallel list: true when the client looks credible (verified payment, spend
+        # history, non-token budget). Weak-client jobs have few proposals because nobody wants them.
+        qual = n.get("quality")
+        has_q = bool(tiers) and isinstance(qual, list) and len(qual) == len(tiers)
+        kq = sum(is_low(t) and bool(q) for t, q in zip(tiers, qual)) if has_q else None
+        low_q = kq / len(tiers) if has_q else None
+        clo = None
+        if prev_data:
+            pn = prev_by.get(n.get("title") or n["name"])
+            clo = closure(n, pn, snap, _utc(prev_data["snapshot_date"])) if pn else None
         avg_p = statistics.mean(tier_value(t) for t in tiers) if tiers else None
         low = k / len(tiers) if tiers else None
         over50 = sum(tier_value(t) >= 50 for t in tiers) / len(tiers) if tiers else None
@@ -211,6 +279,12 @@ def analyze(data):
             "fixed_median": round(statistics.median(fixed)) if fixed else None,
             "sample_n": len(tiers), "note": n.get("note", ""),
             "hourly_n": len(hourly), "fixed_n": len(fixed),
+            "decay_pct": decay, "fast_hiring": fast,
+            "low_quality_share": round(low_q, 2) if low_q is not None else None,
+            "quality_slots_wk": round(demand * low_q, 1) if low_q is not None else None,
+            "closed_share": clo["closed_share"] if clo else None,
+            "closed_n": clo["closed_n"] if clo else None,
+            "closed_days": clo["closed_days"] if clo else None,
             # An umbrella query (e.g. "seo") overlaps every sub-niche: show it as a reference row,
             # but keep it out of the ranking and out of the score normalisation.
             "umbrella": bool(n.get("umbrella")) or str(n.get("group", "")).strip().lower() in UMBRELLA_WORDS,
@@ -227,7 +301,9 @@ def analyze(data):
         rates = [r["hourly_median"] for r in scored if r["hourly_median"]]
         fallback = statistics.median(rates) if rates else 15.0
         d = norm([math.log1p(r["demand_wk"]) for r in scored])
-        a = norm([r["low_comp_share"] for r in scored])
+        # If every ranked row has client-quality flags, score on "low competition AND credible client".
+        use_q = all(r["low_quality_share"] is not None for r in scored)
+        a = norm([r["low_quality_share"] if use_q else r["low_comp_share"] for r in scored])
         p = norm([r["hourly_median"] or fallback for r in scored])
         for r, x, y, z in zip(scored, d, a, p):
             r["score"] = round(100 * (WEIGHTS["demand"] * x + WEIGHTS["low"] * y + WEIGHTS["pay"] * z))
@@ -252,9 +328,10 @@ def attach_previous(rows, prev_rows):
         }
 
 
-CSV_KEYS = ["name", "group", "title", "demand_wk", "avg_proposals", "low_comp_share", "low_ci",
-            "share_50plus", "open_slots_wk", "hourly_median", "hourly_n", "fixed_median", "fixed_n",
-            "score", "sample_n", "note"]
+CSV_KEYS = ["name", "group", "title", "demand_wk", "fast_hiring", "decay_pct", "avg_proposals",
+            "low_comp_share", "low_ci", "share_50plus", "open_slots_wk", "low_quality_share",
+            "quality_slots_wk", "hourly_median", "hourly_n", "fixed_median", "fixed_n",
+            "closed_share", "closed_n", "closed_days", "score", "sample_n", "note"]
 
 
 def write_csv(rows, path):
@@ -298,6 +375,15 @@ def render_html(rows, data, ins, lang, path, has_prev):
             sub += f' · {L["ref"]}'
         if r["note"]:
             sub += f' · {esc(r["note"])}'
+        dem_sub = ""
+        if r["fast_hiring"]:
+            dem_sub += f'<div class="sub">{L["fast"].format(p=r["decay_pct"])}</div>'
+        if r["closed_share"] is not None:
+            dem_sub += (f'<div class="sub">{L["closed"].format(s=round(r["closed_share"] * 100), n=r["closed_n"], d=r["closed_days"])}</div>')
+        slots_sub = ""
+        if r["low_quality_share"] is not None:
+            slots_sub = f'<div class="sub">{L["qual"].format(s=round(r["low_quality_share"] * 100), w=r["quality_slots_wk"])}</div>'
+
         def pay(v, k, prefix="$"):
             n_ = r[k]
             return (f'{fmt(v, prefix)}<div class="sub">n={n_}</div>' if v is not None else "—")
@@ -316,10 +402,10 @@ def render_html(rows, data, ins, lang, path, has_prev):
         trs.append(
             f'<tr><td class="num">{rank if score is not None else ""}</td>'
             f'<td><div class="nm">{esc(r["name"])}</div><div class="sub">{sub}</div></td>'
-            f'<td class="num"><div class="bar"><span style="width:{bar}%"></span></div>{r["demand_wk"]}</td>'
+            f'<td class="num"><div class="bar"><span style="width:{bar}%"></span></div>≥{r["demand_wk"]}{dem_sub}</td>'
             f'<td class="num">{fmt(r["avg_proposals"])}</td>'
             f'<td class="num"><span class="pill {cls}">{fmt(None if low is None else round(low * 100), suffix="%")}</span>{ci_html}</td>'
-            f'<td class="num">{fmt(r["open_slots_wk"])}</td>'
+            f'<td class="num">{fmt(r["open_slots_wk"])}{slots_sub}</td>'
             f'<td class="num">{pay(r["hourly_median"], "hourly_n")}</td>'
             f'<td class="num">{pay(r["fixed_median"], "fixed_n")}</td>'
             f'{delta_td}<td class="num"><b>{fmt(score)}</b></td></tr>'
@@ -384,9 +470,10 @@ def main():
     a = ap.parse_args()
 
     data = json.loads(Path(a.snapshot).read_text(encoding="utf-8"))
-    rows = analyze(data)
-    if a.previous:
-        attach_previous(rows, analyze(json.loads(Path(a.previous).read_text(encoding="utf-8"))))
+    prev = json.loads(Path(a.previous).read_text(encoding="utf-8")) if a.previous else None
+    rows = analyze(data, prev)
+    if prev:
+        attach_previous(rows, analyze(prev))
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     stem = "upwork_niche_demand_" + data["snapshot_date"][:10]
@@ -397,9 +484,12 @@ def main():
     print(f"{'score':>5} {'jobs/wk':>8} {'avgP':>6} {'<15':>5} {'90% CI':>9} {'50+':>5} {'win/wk':>7} {'$/h':>6} {'fixed':>6}  name")
     for r in rows:
         ci = f"{r['low_ci'][0]}-{r['low_ci'][1]}" if r.get("low_ci") else "-"
+        flag = " [fast hiring]" if r["fast_hiring"] else ""
+        if r["closed_share"] is not None:
+            flag += f" [closed {round(r['closed_share'] * 100)}% in {r['closed_days']}d]"
         print(f"{fmt(r.get('score')):>5} {r['demand_wk']:>8} {fmt(r['avg_proposals']):>6} "
               f"{fmt(r['low_comp_share']):>5} {ci:>9} {fmt(r['share_50plus']):>5} {fmt(r['open_slots_wk']):>7} "
-              f"{fmt(r['hourly_median']):>6} {fmt(r['fixed_median']):>6}  {r['name']} (n={r['sample_n']})")
+              f"{fmt(r['hourly_median']):>6} {fmt(r['fixed_median']):>6}  {r['name']} (n={r['sample_n']}){flag}")
     if not any(r.get("score") is not None for r in rows):
         print(f"\nNote: fewer than {MIN_SCORED} sub-niches with samples, so no composite score. "
               "Compare jobs/week, share <15 (with its interval) and pay directly.")

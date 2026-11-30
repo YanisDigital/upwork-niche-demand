@@ -32,6 +32,9 @@
 | `velocity_override` | Optional jobs/week estimated by hand (already relevance-adjusted) |
 | `tiers` | Proposal tiers of **mature jobs only (≥3 days old)**, off-topic jobs removed |
 | `budgets` | Budget strings of sampled jobs (`"8-15/h"`, `"15/h"`, `"$400"`, `"-"`) |
+| `quality` | Optional list of booleans, parallel to `tiers`: `true` = credible client (verified payment or spend history, non-token budget). Gives "low competition and credible client" per row |
+| `tracked` | Optional `[[short_hash, created_date], ...]` of the sampled mature jobs, hashed with `scripts/jobhash.py` (no raw IDs) |
+| `seen` | Optional `[[short_hash, created_date], ...]` of every job on the pages rescanned this run. With `--previous`, tracked jobs absent from `seen` count as gone (only those at least as new as the oldest `seen` job are eligible) |
 | `note` | Optional caveat for this row |
 
 A sub-niche with an empty `tiers` list is shown for scale but not ranked (use this for the adjacent market).
