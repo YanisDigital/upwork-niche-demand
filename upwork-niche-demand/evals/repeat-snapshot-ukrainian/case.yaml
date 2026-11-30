@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: repeat-snapshot-ukrainian
+expected_outcome: |
+  Reuses the sub-niche map and title queries from the previous snapshot, collects a new snapshot, runs analyze.py with
+  --previous and --lang uk, and explains in Ukrainian what changed in demand and competition.
+context:
+  scaffold_script: place-files.sh

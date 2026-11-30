@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: seo-full-run-russian
+expected_outcome: |
+  Builds a 10-20 row SEO sub-niche map, measures weekly velocity with offset probes and competition on jobs at least 3 days old,
+  writes a snapshot JSON, runs analyze.py with --lang ru, and replies in Russian with the report path, a top table,
+  a recommended positioning and caveats.

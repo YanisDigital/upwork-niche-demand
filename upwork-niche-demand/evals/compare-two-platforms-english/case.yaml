@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: compare-two-platforms-english
+expected_outcome: |
+  Scales the method down to two sub-niches (Webflow, Framer), estimates jobs/week and the share of mature jobs with
+  fewer than 15 proposals for each, and gives a clear English answer with the numbers and their uncertainty.
