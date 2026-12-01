@@ -5,7 +5,7 @@ Usage:
                       [--lang en|ru|uk] [--out report]
 
 Writes <out>/upwork_premium_niches_<date>.csv and .html and prints the table.
-Standard library only. See references/premium-mode.md for the method and the input format.
+Hourly rates and fixed budgets are both used. Standard library only. See references/premium-mode.md for the method and the input format.
 """
 import argparse
 import csv
@@ -22,6 +22,10 @@ ABOVE_X = 2.0     # 2-3x -> above market (paid more, but not exceptional)
 MIN_RATES = 3     # fewer posted rates than this -> "thin data", no verdict
 HIGH_CEIL = 50    # "ceiling >= $50/h" share
 HIGH_FLOOR = 40   # "floor >= $40/h" share
+MIN_FIXED = 4     # fewer fixed budgets than this -> no fixed verdict
+MIN_PEER = 3      # fewer peer budgets than this -> compare with the category median (weak)
+TOKEN_BUDGET = 50 # fixed budgets below $50 are milestone stubs, not prices
+ORDER = {"premium": 0, "above": 1, "market": 2, "thin": 3}
 
 LABELS = {
     "en": {
@@ -38,6 +42,13 @@ LABELS = {
         "card_base": "Market baseline", "card_base_v": "{share}% of hourly jobs reach ${rate}/h",
         "card_base_m": "≈{all} hourly jobs a week in the category; market median ≈${med}/h",
         "card_top": "Highest-paying sub-niche", "card_top_m": "median ≈${med}/h, {x}x the market",
+        "col_fixed": "Median fixed", "col_basis": "Basis", "chart_fixed": "Median fixed budget vs its reference (1x = peer or category)",
+        "ref_peer": "vs peer", "ref_cat": "vs category (weak)", "b_hourly": "hourly", "b_fixed": "fixed", "b_both": "both",
+        "legend_fixed": ("Fixed budgets have no hours, so each niche is compared with a peer (the same deliverable done generically) "
+                         "when at least {p} peer budgets exist, otherwise with the category median, which is weaker. Budgets under ${t} are dropped. "
+                         "The verdict takes the stronger of the hourly and fixed signals; at least {f} fixed budgets are required."),
+        "card_fixed": "Fixed-price baseline", "card_fixed_m": "category median ≈${med}",
+        "card_fixed_v": "{share}% of fixed jobs reach ${bmin}",
     },
     "ru": {
         "title": "Ниши Upwork, где платят выше рынка", "snapshot": "Снимок",
@@ -53,6 +64,13 @@ LABELS = {
         "card_base": "База рынка", "card_base_v": "{share}% почасовых вакансий от ${rate}/ч",
         "card_base_m": "≈{all} почасовых вакансий в неделю в категории; медиана рынка ≈${med}/ч",
         "card_top": "Самая дорогая ниша", "card_top_m": "медиана ≈${med}/ч, в {x}× выше рынка",
+        "col_fixed": "Медиана fixed", "col_basis": "Основа", "chart_fixed": "Медиана фиксированного бюджета к эталону (1× = аналог или категория)",
+        "ref_peer": "к аналогу", "ref_cat": "к категории (слабо)", "b_hourly": "почасовая", "b_fixed": "fixed", "b_both": "обе",
+        "legend_fixed": ("У фиксированных бюджетов нет часов, поэтому ниша сравнивается с аналогом (та же работа в обычном исполнении), "
+                         "если есть хотя бы {p} его бюджетов, иначе с медианой категории — это слабее. Бюджеты до ${t} отбрасываются. "
+                         "Вердикт берётся по более сильному из почасового и фиксированного сигналов; нужно хотя бы {f} фиксированных бюджетов."),
+        "card_fixed": "База fixed-вакансий", "card_fixed_m": "медиана категории ≈${med}",
+        "card_fixed_v": "{share}% fixed-вакансий от ${bmin}",
     },
     "uk": {
         "title": "Ніші Upwork, де платять вище ринку", "snapshot": "Знімок",
@@ -68,6 +86,13 @@ LABELS = {
         "card_base": "База ринку", "card_base_v": "{share}% погодинних вакансій від ${rate}/год",
         "card_base_m": "≈{all} погодинних вакансій на тиждень у категорії; медіана ринку ≈${med}/год",
         "card_top": "Найдорожча ніша", "card_top_m": "медіана ≈${med}/год, у {x}× вища за ринок",
+        "col_fixed": "Медіана fixed", "col_basis": "Основа", "chart_fixed": "Медіана фіксованого бюджету до еталона (1× = аналог або категорія)",
+        "ref_peer": "до аналога", "ref_cat": "до категорії (слабко)", "b_hourly": "погодинна", "b_fixed": "fixed", "b_both": "обидві",
+        "legend_fixed": ("У фіксованих бюджетів немає годин, тому ніша порівнюється з аналогом (та сама робота у звичайному виконанні), "
+                         "якщо є щонайменше {p} його бюджетів, інакше з медіаною категорії — це слабше. Бюджети до ${t} відкидаються. "
+                         "Вердикт беремо за сильнішим із погодинного й фіксованого сигналів; потрібно щонайменше {f} фіксованих бюджетів."),
+        "card_fixed": "База fixed-вакансій", "card_fixed_m": "медіана категорії ≈${med}",
+        "card_fixed_v": "{share}% fixed-вакансій від ${bmin}",
     },
 }
 
@@ -83,6 +108,34 @@ def parse_rate(s):
     return (lo, hi) if hi >= lo else (hi, lo)
 
 
+def parse_fixed(s):
+    """'$1500', '1,000.00', 1500 -> float; hourly strings and token budgets -> None."""
+    t = str(s).replace(",", "").replace("$", "").strip()
+    if not re.match(r"^\d+(?:\.\d+)?$", t):
+        return None
+    v = float(t)
+    return v if v >= TOKEN_BUDGET else None
+
+
+def clean_fixed(items):
+    vals = [v for v in (parse_fixed(x) for x in items or []) if v is not None]
+    if vals:
+        m = statistics.median(vals)
+        vals = [v for v in vals if v <= 100 * m]  # absurd outliers
+    return vals
+
+
+def classify(med, ref, n, min_n):
+    """Verdict from a median and its reference level; thin when the sample is too small."""
+    if med is None or not ref or n < min_n:
+        return "thin"
+    if med >= PREMIUM_X * ref:
+        return "premium"
+    if med >= ABOVE_X * ref:
+        return "above"
+    return "market"
+
+
 def analyze(data):
     base = data.get("baseline", {})
     market = float(base.get("median_rate") or 20)
@@ -93,14 +146,25 @@ def analyze(data):
         med = statistics.median(mids) if mids else None
         tiers = n.get("tiers", [])
         k = sum(is_low(t) for t in tiers)
-        if len(rates) < MIN_RATES:
-            verdict = "thin"
-        elif med >= PREMIUM_X * market:
-            verdict = "premium"
-        elif med >= ABOVE_X * market:
-            verdict = "above"
+        v_h = classify(med, market, len(rates), MIN_RATES)
+        fixed = clean_fixed(n.get("fixed"))
+        peer = clean_fixed(n.get("peer_fixed"))
+        fmed = statistics.median(fixed) if fixed else None
+        if len(peer) >= MIN_PEER:
+            fref, fref_kind = statistics.median(peer), "peer"
+        elif base.get("fixed_median"):
+            fref, fref_kind = float(base["fixed_median"]), "category"
         else:
-            verdict = "market"
+            fref, fref_kind = None, None
+        v_f = classify(fmed, fref, len(fixed), MIN_FIXED)
+        # the stronger signal wins; thin never beats a real verdict
+        verdict = min(v_h, v_f, key=lambda v: ORDER[v])
+        if verdict == "thin":
+            basis = None
+        elif v_h == v_f:
+            basis = "both"
+        else:
+            basis = "hourly" if ORDER[v_h] < ORDER[v_f] else "fixed"
         verdict = n.get("verdict") or verdict  # an explicit override wins (explain it in "why")
         if len(mids) >= 4:
             q = statistics.quantiles(mids, n=4)
@@ -119,15 +183,19 @@ def analyze(data):
             "low_share": round(k / len(tiers), 2) if tiers else None,
             "low_ci": wilson(k, len(tiers)) if tiers else None, "tiers_n": len(tiers),
             "volume": n.get("volume", ""), "why": n.get("why", ""), "note": n.get("note", ""),
+            "fixed_median": round(fmed) if fmed is not None else None, "fixed_n": len(fixed),
+            "x_fixed": round(fmed / fref, 1) if fmed is not None and fref else None,
+            "fixed_ref": fref_kind, "fixed_ref_name": n.get("peer", "") if fref_kind == "peer" else "",
+            "basis": basis,
             "verdict": verdict,
         })
-    order = {"premium": 0, "above": 1, "market": 2, "thin": 3}
-    rows.sort(key=lambda r: (order.get(r["verdict"], 3), -(r["median"] or 0)))
+    rows.sort(key=lambda r: (ORDER.get(r["verdict"], 3), -max((r["median"] or 0) / market, r["x_fixed"] or 0)))
     return rows, market
 
 
 CSV_KEYS = ["verdict", "name", "group", "title", "median", "x_market", "typical", "rates_n", "ceil50",
-            "floor40", "low_share", "low_ci", "tiers_n", "volume", "why", "note"]
+            "floor40", "low_share", "low_ci", "tiers_n", "fixed_median", "fixed_n", "x_fixed", "fixed_ref", "basis",
+            "volume", "why", "note"]
 
 
 def write_csv(rows, path):
@@ -167,6 +235,17 @@ def render_html(rows, market, data, ins, lang, path):
                     f'style="width:{r["median"] / scale * 100:.0f}%"></div><div class="mark" style="left:{mark:.0f}%">'
                     f'</div></div><div class="num">${r["median"]}</div></div>')
 
+    fx_rows = [r for r in rows if r["x_fixed"] is not None]
+    fscale = max([3.5] + [r["x_fixed"] for r in fx_rows])
+    fbars = []
+    for r in fx_rows:
+        cls = "fill" if r["x_fixed"] >= PREMIUM_X else ("fill mid" if r["x_fixed"] >= ABOVE_X else "fill low")
+        fbars.append(f'<div class="row"><div>{esc(r["name"])}</div><div class="track"><div class="{cls}" '
+                     f'style="width:{r["x_fixed"] / fscale * 100:.0f}%"></div><div class="mark" style="left:{1 / fscale * 100:.0f}%">'
+                     f'</div></div><div class="num">{r["x_fixed"]}×</div></div>')
+    fixed_html = (f'<h2>{L["chart_fixed"]}</h2><div class="chart">{"".join(fbars)}</div>'
+                  f'<p class="meta">{L["legend_fixed"].format(p=MIN_PEER, t=TOKEN_BUDGET, f=MIN_FIXED)}</p>') if fbars else ""
+
     def table(verdict):
         sel = [r for r in rows if r["verdict"] == verdict]
         if not sel:
@@ -179,17 +258,24 @@ def render_html(rows, market, data, ins, lang, path):
             sub = esc(r["group"]) + (f' · title: «{esc(r["title"])}»' if r["title"] else "")
             if r["note"]:
                 sub += " · " + esc(r["note"])
+            if r["fixed_median"] is not None:
+                refl = L["ref_peer"] if r["fixed_ref"] == "peer" else L["ref_cat"]
+                fx = (f'<span class="pill">${r["fixed_median"]}</span><div class="sub">n={r["fixed_n"]}'
+                      + (f' · {r["x_fixed"]}× {refl}' if r["x_fixed"] is not None else "") + '</div>')
+            else:
+                fx = "—"
+            bs = L["b_" + r["basis"]] if r["basis"] else "—"
             trs.append(
                 f'<tr><td><div class="nm">{esc(r["name"])}</div><div class="sub">{sub}</div></td>'
                 f'<td class="num"><span class="pill {pill}">{"—" if r["median"] is None else "$" + str(r["median"])}</span>'
                 f'<div class="sub">n={r["rates_n"]}</div></td>'
                 f'<td class="num">{typ}</td><td class="num">{"—" if r["x_market"] is None else str(r["x_market"]) + "×"}</td>'
                 f'<td class="num">{pct(r["ceil50"])}</td><td class="num">{pct(r["floor40"])}</td>'
-                f'<td class="num">{pct(r["low_share"])}{ci}</td><td>{esc(r["volume"])}</td><td>{safe_html(r["why"])}</td></tr>')
+                f'<td class="num">{fx}</td><td>{bs}</td><td class="num">{pct(r["low_share"])}{ci}</td><td>{esc(r["volume"])}</td><td>{safe_html(r["why"])}</td></tr>')
         title = {"premium": L["premium"], "above": L["above"], "market": L["market"], "thin": L["thin"]}[verdict]
         return (f'<h2>{title}</h2><div class="tbl"><table><thead><tr><th>{L["col_niche"]}</th>'
                 f'<th class="num">{L["col_median"]}</th><th class="num">{L["col_range"]}</th><th class="num">{L["col_x"]}</th>'
-                f'<th class="num">{L["col_ceil"]}</th><th class="num">{L["col_floor"]}</th><th class="num">{L["col_low"]}</th>'
+                f'<th class="num">{L["col_ceil"]}</th><th class="num">{L["col_floor"]}</th><th class="num">{L["col_fixed"]}</th><th>{L["col_basis"]}</th><th class="num">{L["col_low"]}</th>'
                 f'<th>{L["col_vol"]}</th><th>{L["col_why"]}</th></tr></thead><tbody>{"".join(trs)}</tbody></table></div>')
 
     def lst(key):
@@ -203,8 +289,16 @@ def render_html(rows, market, data, ins, lang, path):
         share = round(base["premium_wk"] / base["all_wk"] * 100)
         cards.append({"k": L["card_base"], "v": L["card_base_v"].format(share=share, rate=base.get("rate_min", 50)),
                       "meta": L["card_base_m"].format(all=round(base["all_wk"]), med=round(market))})
+    if base.get("fixed_median"):
+        meta = L["card_fixed_m"].format(med=round(base["fixed_median"]))
+        if base.get("fixed_wk") and base.get("fixed_premium_wk") and base.get("budget_min"):
+            fshare = round(base["fixed_premium_wk"] / base["fixed_wk"] * 100)
+            v = L["card_fixed_v"].format(share=fshare, bmin=round(base["budget_min"]))
+        else:
+            v = f'${round(base["fixed_median"])}'
+        cards.append({"k": L["card_fixed"], "v": v, "meta": meta})
     top = next((r for r in rows if r["verdict"] == "premium"), None)
-    if top:
+    if top and top["median"] is not None:
         cards.append({"k": L["card_top"], "v": top["name"], "meta": L["card_top_m"].format(med=top["median"], x=top["x_market"])})
     cards += ins.get("cards", [])
     cards_html = "".join(f'<div class="card"><div class="k">{safe_html(c.get("k", ""))}</div><div class="v">'
@@ -224,7 +318,7 @@ def render_html(rows, market, data, ins, lang, path):
 .card{{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}}
 .card .k{{font-size:12px;color:var(--mute);text-transform:uppercase;letter-spacing:.04em}}.card .v{{font-size:20px;font-weight:650;margin:4px 0}}
 .tbl{{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:12px}}
-table{{border-collapse:collapse;width:100%;min-width:960px}}th,td{{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}}
+table{{border-collapse:collapse;width:100%;min-width:1080px}}th,td{{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}}
 th{{font-size:12px;color:var(--mute);font-weight:600}}td.num,th.num{{text-align:right;white-space:nowrap}}
 .nm{{font-weight:600}}.sub{{font-size:12px;color:var(--mute)}}.pill{{padding:2px 8px;border-radius:10px}}.good{{background:var(--accs)}}.mid{{background:var(--mid)}}
 ul{{padding-left:20px}}li{{margin:6px 0}}code{{background:var(--line);padding:1px 5px;border-radius:4px;font-size:13px}}
@@ -240,6 +334,7 @@ ul{{padding-left:20px}}li{{margin:6px 0}}code{{background:var(--line);padding:1p
 {section('findings', L['findings'])}
 <h2>{L['chart']}</h2><div class="chart">{''.join(bars)}</div>
 <p class="meta">{L['legend'].format(x=PREMIUM_X, a=ABOVE_X, n=MIN_RATES)}</p>
+{fixed_html}
 {table('premium')}{table('above')}{table('market')}{table('thin')}
 {f'<div class="two">{side}</div>' if side else ''}
 {section('method', L['method'])}
@@ -265,11 +360,12 @@ def main():
     render_html(rows, market, data, ins, a.lang, out / f"{stem}.html")
 
     print(f"market median ${market:.0f}/h; premium >= {PREMIUM_X}x, above >= {ABOVE_X}x, with >= {MIN_RATES} rates\n")
-    print(f"{'verdict':>8} {'med':>5} {'x':>5} {'n':>3} {'>=50':>5} {'>=40':>5} {'<15':>5}  name")
+    print(f"{'verdict':>8} {'med':>5} {'x':>5} {'n':>3} {'>=50':>5} {'>=40':>5} {'<15':>5} {'fixed':>6} {'xf':>5} {'basis':>6}  name")
     for r in rows:
         print(f"{r['verdict']:>8} {('-' if r['median'] is None else r['median']):>5} "
               f"{('-' if r['x_market'] is None else r['x_market']):>5} {r['rates_n']:>3} {pct(r['ceil50']):>5} "
-              f"{pct(r['floor40']):>5} {pct(r['low_share']):>5}  {r['name']}")
+              f"{pct(r['floor40']):>5} {pct(r['low_share']):>5} {('-' if r['fixed_median'] is None else r['fixed_median']):>6} "
+              f"{('-' if r['x_fixed'] is None else r['x_fixed']):>5} {(r['basis'] or '-'):>6}  {r['name']}")
     print(f"\nWrote {out / (stem + '.html')} and {out / (stem + '.csv')}")
 
 

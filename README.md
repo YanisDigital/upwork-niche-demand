@@ -21,7 +21,7 @@ Given a niche (e.g. "email marketing", "SEO"), the skill:
 It also supports a **quick comparison** mode for 2–4 named options (e.g. "Webflow or Framer?"),
 a **repeat-snapshot** mode that diffs a new pull against a previous one, and a **premium** mode
 that finds sub-niches paying well above the market rate (measured market median, posted hourly
-ranges, a `rate_min` feed of high-paying jobs).
+ranges and fixed budgets compared with a peer deliverable, a `rate_min` feed of high-paying jobs).
 
 ## Requirements
 
