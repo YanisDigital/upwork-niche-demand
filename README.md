@@ -19,7 +19,9 @@ Given a niche (e.g. "email marketing", "SEO"), the skill:
    HTML + CSV report with findings, caveats, and a recommended positioning.
 
 It also supports a **quick comparison** mode for 2–4 named options (e.g. "Webflow or Framer?"),
-and a **repeat-snapshot** mode that diffs a new pull against a previous one.
+a **repeat-snapshot** mode that diffs a new pull against a previous one, and a **premium** mode
+that finds sub-niches paying well above the market rate (measured market median, posted hourly
+ranges, a `rate_min` feed of high-paying jobs).
 
 ## Requirements
 
@@ -37,6 +39,8 @@ package it with Anthropic's `skill-creator` and install the resulting `.skill` f
 upwork-niche-demand/
 ├── SKILL.md                 workflow Claude follows
 ├── scripts/analyze.py       metrics, ranking, CSV + HTML report (en/ru/uk)
+├── scripts/premium.py       premium mode: pay vs market median, CSV + HTML report
+├── scripts/jobhash.py       one-way job-ID hashes for closure tracking
 ├── references/              connector quirks, file schemas, example sub-niche maps
 └── evals/                   test cases (claude plugin eval compatible)
 ```

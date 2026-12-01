@@ -1,6 +1,6 @@
 ---
 name: upwork-niche-demand
-description: Measures which freelance services are in demand right now on Upwork for a niche and its sub-niches, using the connected Upwork MCP connector. Estimates new jobs per week, competition (proposals per job), "open windows" (jobs with under 15 proposals) and pay rates, then ranks the sub-niches in an HTML + CSV report with recommendations on positioning. Use this skill whenever the user asks what is in demand on Upwork, which Upwork niche or service to pick, wants an Upwork market / demand / competition analysis, asks to compare sub-niches by number of jobs vs proposals, or wants to repeat or update a previous Upwork niche snapshot, even if they don't say "skill" or "report". Also triggers on Russian/Ukrainian phrasing such as «какие услуги востребованы на Upwork», «анализ спроса на Upwork», «соотношение вакансий и откликов», «яка ніша на Upwork», «попит на Upwork».
+description: Measures which freelance services are in demand right now on Upwork for a niche and its sub-niches, using the connected Upwork MCP connector. Estimates new jobs per week, competition (proposals per job), "open windows" (jobs with under 15 proposals) and pay rates, then ranks the sub-niches in an HTML + CSV report with recommendations on positioning. Use this skill whenever the user asks what is in demand on Upwork, which Upwork niche or service to pick, wants an Upwork market / demand / competition analysis, asks to compare sub-niches by number of jobs vs proposals, or wants to repeat or update a previous Upwork niche snapshot, even if they don't say "skill" or "report". Also use it to find non-obvious Upwork sub-niches that pay well above the market rate (the way Solidity pays more than general programming). Also triggers on Russian/Ukrainian phrasing such as «какие услуги востребованы на Upwork», «анализ спроса на Upwork», «соотношение вакансий и откликов», «яка ніша на Upwork», «попит на Upwork», «где платят выше рынка на Upwork», «дорогие ниши на Upwork», «де платять більше на Upwork».
 ---
 
 # Upwork niche demand analysis
@@ -27,8 +27,9 @@ Snapshots and reports are meant to be kept, compared and shared, so they hold **
 
 Read `references/connector-notes.md` before the first API call. It lists the quirks that shape this method (no total count, cursor = offset, rate limit, title matching).
 
-## Full run or quick comparison
+## Full run, quick comparison or premium mode
 
+- **Premium mode**: the user asks where the work pays well above the usual rate ("niches that pay above market", "like Solidity at $70/h"). This measures pay, not demand: read `references/premium-mode.md` and follow it instead of the workflow below. It measures the market median first, mines the `rate_min=60` feed for themes, checks each candidate's posted hourly ranges, and runs `scripts/premium.py`. About 20–25 calls.
 - **Full run** (default): the user names a niche ("email marketing", "SEO") and wants to know what's in demand. Follow all steps below. Takes ~35–45 API calls.
 - **Quick comparison**: the user is choosing between 2–4 named options ("Webflow or Framer?"). Skip the niche map and insights file: probe velocity (1–2 probes each), take one mature 10-job page each, write a small snapshot and run the script for the numbers. Answer in chat with a compact table. The script gives no composite score below 5 sub-niches (min-max scaling would turn a 2-point gap into 80 vs 20), so compare jobs/week, share <15 with its interval, and pay directly. Note jobs that accept several of the options (they show up in each sample). About 4–6 calls.
 
@@ -123,6 +124,8 @@ Reply in the user's language with: the link to the HTML report, a compact table 
 
 - `scripts/analyze.py`: metrics, ranking, CSV + HTML report (labels in en/ru/uk), snapshot comparison.
 - `scripts/jobhash.py`: one-way short hashes of job IDs for closure tracking.
+- `scripts/premium.py`: premium mode; classifies sub-niches by pay against the market median, CSV + HTML report (en/ru/uk).
+- `references/premium-mode.md`: premium mode method, rate filters and the `premium_<date>.json` format.
 - `references/connector-notes.md`: Upwork MCP behaviour that the method depends on. Read before calling the API.
 - `references/snapshot-schema.md`: JSON formats for the snapshot and the insights files.
 - `references/niche-maps.md`: example sub-niche map (email marketing) with tested title queries and noise notes.

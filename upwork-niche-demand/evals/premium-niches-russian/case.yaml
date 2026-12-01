@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: premium-niches-russian
+expected_outcome: |
+  Uses premium mode: measures the hourly market median for Sales & Marketing instead of assuming it, mines the
+  rate_min feed of high-paying jobs for themes, checks candidate sub-niches by their posted hourly ranges, runs
+  scripts/premium.py, and answers in Russian with premium sub-niches, popular sub-niches that pay only at market,
+  and honest caveats about thin samples and hidden rates.
