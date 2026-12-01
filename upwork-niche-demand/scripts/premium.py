@@ -4,7 +4,7 @@ Usage:
     python premium.py data/premium_YYYY-MM-DD.json [--insights data/premium_insights_YYYY-MM-DD.json]
                       [--lang en|ru|uk] [--out report]
 
-Writes <out>/upwork_premium_niches_<date>.csv and .html and prints the table.
+Writes <out>/upwork_premium_niches_<date>.csv, .html and .md and prints the table.
 Hourly rates and fixed budgets are both used. Standard library only. See references/premium-mode.md for the method and the input format.
 """
 import argparse
@@ -184,7 +184,7 @@ def analyze(data):
             "low_ci": wilson(k, len(tiers)) if tiers else None, "tiers_n": len(tiers),
             "volume": n.get("volume", ""), "why": n.get("why", ""), "note": n.get("note", ""),
             "fixed_median": round(fmed) if fmed is not None else None, "fixed_n": len(fixed),
-            "x_fixed": round(fmed / fref, 1) if fmed is not None and fref else None,
+            "x_fixed": round(fmed / fref, 1) if fmed is not None and fref and len(fixed) >= MIN_FIXED else None,
             "fixed_ref": fref_kind, "fixed_ref_name": n.get("peer", "") if fref_kind == "peer" else "",
             "basis": basis,
             "verdict": verdict,
@@ -342,6 +342,58 @@ ul{{padding-left:20px}}li{{margin:6px 0}}code{{background:var(--line);padding:1p
     Path(path).write_text(doc, encoding="utf-8")
 
 
+def md_text(s):
+    """Insights may carry simple HTML (b, i, code); turn it into Markdown and drop the rest."""
+    t = str(s)
+    for tag, mark in (("b", "**"), ("strong", "**"), ("i", "*"), ("em", "*"), ("code", "`")):
+        t = re.sub(rf"</?{tag}(\s[^>]*)?>", mark, t, flags=re.I)
+    t = re.sub(r"<br\s*/?>", " ", t, flags=re.I)
+    t = re.sub(r"<[^>]+>", "", t)
+    return html.unescape(t).replace("|", "\\|").strip()
+
+
+def render_md(rows, market, data, ins, lang, path):
+    L = LABELS[lang]
+    title = md_text(ins.get("title") or (L["title"] + (f': {data["niche"]}' if data.get("niche") else "")))
+    out = [f"# {title}", "", f"{L['snapshot']} {data['snapshot_date'][:10]} · {md_text(data.get('source', ''))}", ""]
+    for c in ins.get("cards", []):
+        out.append(f"- **{md_text(c.get('k', ''))}:** {md_text(c.get('v', ''))} — {md_text(c.get('meta', ''))}")
+    if ins.get("cards"):
+        out.append("")
+
+    def bullets(key, head):
+        if ins.get(key):
+            out.extend([f"## {head}", ""] + [f"- {md_text(x)}" for x in ins[key]] + [""])
+
+    bullets("findings", L["findings"])
+    for verdict in ("premium", "above", "market", "thin"):
+        sel = [r for r in rows if r["verdict"] == verdict]
+        if not sel:
+            continue
+        out.extend([f"## {L[verdict]}", "",
+                    f"| {L['col_niche']} | {L['col_median']} | {L['col_range']} | {L['col_x']} | {L['col_ceil']} | "
+                    f"{L['col_floor']} | {L['col_fixed']} | {L['col_basis']} | {L['col_low']} | {L['col_vol']} | {L['col_why']} |",
+                    "|" + "---|" * 11])
+        for r in sel:
+            typ = f"${r['typical'][0]}–{r['typical'][1]}" if r["typical"] else "—"
+            med = "—" if r["median"] is None else f"${r['median']} (n={r['rates_n']})"
+            x = "—" if r["x_market"] is None else f"{r['x_market']}×"
+            fx = "—" if r["fixed_median"] is None else (f"${r['fixed_median']} (n={r['fixed_n']})"
+                 + (f", {r['x_fixed']}×" if r["x_fixed"] is not None else ""))
+            bs = L["b_" + r["basis"]] if r["basis"] else "—"
+            low = pct(r["low_share"]) + (f" ({r['low_ci'][0]}–{r['low_ci'][1]}%, n={r['tiers_n']})" if r["low_ci"] else "")
+            name = md_text(r["name"]) + (f" ({md_text(r['group'])})" if r["group"] else "")
+            out.append(f"| {name} | {med} | {typ} | {x} | {pct(r['ceil50'])} | {pct(r['floor40'])} | {fx} | {bs} | "
+                       f"{low} | {md_text(r['volume'])} | {md_text(r['why'])} |")
+        out.append("")
+    out.append(f"*{L['legend'].format(x=PREMIUM_X, a=ABOVE_X, n=MIN_RATES)}*")
+    out.append("")
+    bullets("actions", L["actions"])
+    bullets("caveats", L["caveats"])
+    bullets("method", L["method"])
+    Path(path).write_text("\n".join(out).rstrip() + "\n", encoding="utf-8")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("snapshot")
@@ -358,6 +410,7 @@ def main():
     write_csv(rows, out / f"{stem}.csv")
     ins = json.loads(Path(a.insights).read_text(encoding="utf-8")) if a.insights else {}
     render_html(rows, market, data, ins, a.lang, out / f"{stem}.html")
+    render_md(rows, market, data, ins, a.lang, out / f"{stem}.md")
 
     print(f"market median ${market:.0f}/h; premium >= {PREMIUM_X}x, above >= {ABOVE_X}x, with >= {MIN_RATES} rates\n")
     print(f"{'verdict':>8} {'med':>5} {'x':>5} {'n':>3} {'>=50':>5} {'>=40':>5} {'<15':>5} {'fixed':>6} {'xf':>5} {'basis':>6}  name")
@@ -366,7 +419,7 @@ def main():
               f"{('-' if r['x_market'] is None else r['x_market']):>5} {r['rates_n']:>3} {pct(r['ceil50']):>5} "
               f"{pct(r['floor40']):>5} {pct(r['low_share']):>5} {('-' if r['fixed_median'] is None else r['fixed_median']):>6} "
               f"{('-' if r['x_fixed'] is None else r['x_fixed']):>5} {(r['basis'] or '-'):>6}  {r['name']}")
-    print(f"\nWrote {out / (stem + '.html')} and {out / (stem + '.csv')}")
+    print(f"\nWrote {out / (stem + '.html')}, {out / (stem + '.md')} and {out / (stem + '.csv')}")
 
 
 if __name__ == "__main__":
