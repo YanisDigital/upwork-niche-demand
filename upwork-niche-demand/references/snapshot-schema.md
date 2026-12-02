@@ -33,7 +33,8 @@
 | `tiers` | Proposal tiers of **mature jobs only (≥3 days old)**, off-topic jobs removed |
 | `budgets` | Budget strings of sampled jobs (`"8-15/h"`, `"15/h"`, `"$400"`, `"-"`) |
 | `quality` | Optional list of booleans, parallel to `tiers`: `true` = credible client (verified payment or spend history, non-token budget). Gives "low competition and credible client" per row |
-| `tracked` | Optional `[[short_hash, created_date], ...]` of the sampled mature jobs, hashed with `scripts/jobhash.py` (no raw IDs) |
+| `filled` | Optional list parallel to `tiers`: `"hired"`, `"offer"` or `""` from each job's `job_activity`. Filled jobs are left out of the share <15 and the report shows the share already filled |
+| `tracked` | Optional `[[short_hash, created_date], ...]`, hashed with `scripts/jobhash.py` (no raw IDs). For the re-check store the whole fresh cohort (every job on the niche's first 1–2 pages), not only the sampled mature jobs |
 | `seen` | Optional `[[short_hash, created_date], ...]` of every job on the pages rescanned this run. With `--previous`, tracked jobs absent from `seen` count as gone (only those at least as new as the oldest `seen` job are eligible) |
 | `note` | Optional caveat for this row |
 

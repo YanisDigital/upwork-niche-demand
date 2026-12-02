@@ -62,6 +62,8 @@ Pick N so the job lands **3–12 days** old (busy niches N≈30–80, small ones
 
 **Survivorship bias:** the search returns only open jobs, so every probe is a floor. Jobs that were hired or closed since posting have vanished, and the deeper (older) the probe, the more it misses. If the deep probe comes out more than ~20% below the fresh one, the niche hires fast: the script then uses the freshest probe and flags the row "hires fast". Treat that flag as a finding in itself (clients here do hire quickly), and never use windows longer than ~2 weeks. Jobs/week is always reported as "≥".
 
+**Correcting for closed jobs:** with 3 probes at roughly 3, 6 and 10 days old (two probes need to be at least 3 days apart; probes under 2 days old are ignored) the script also fits the real posting rate and how fast jobs close, and shows "≈ N/week" and "half of jobs close within ~H days" under the floor. Simulations recover the rate to about ±25% at 10% probe noise, so quote it as a range, not a number; it is capped at 2× the floor, dropped when the fit is unstable, and never enters the score. The floor stays the figure for rankings.
+
 ### 4. Competition: mature samples only
 
 Fetch `limit=10` pages at an offset where the jobs are **3 to 7 days old** (use the same window for every sub-niche so they stay comparable; older jobs have been filtered by hiring and carry more "dead" postings), and record each job's `proposals_tier` (or count) and `budget`. This age rule is the single most important lesson from testing: jobs younger than ~3 days haven't collected their proposals yet, and including them overstated how "free" a niche looked by 1.5–2× (deliverability looked like 50% low-competition in a fresh sample, 27% on mature jobs).
@@ -69,6 +71,8 @@ Fetch `limit=10` pages at an offset where the jobs are **3 to 7 days old** (use 
 A page at the offset where the velocity probe found 3-day-old jobs will straddle the cutoff: check each job's `created_date` against the snapshot time, drop the ones younger than 3 days (the page's first 1–3 jobs) and keep the rest. Don't jump to a much larger offset to avoid this; older jobs are also more likely to be filled and hidden.
 
 **Dead postings:** a job with few proposals is not always an open window; often nobody wants it (token budget, unverified payment, client with no spend history). If the job data shows client signals, add a parallel `quality` list to the snapshot (`true` = credible client: verified payment or spend history, and a budget that isn't a token amount like under $8/h or $100 fixed). The script then reports "low competition AND credible client" per row, and uses it in the score when every ranked row has it. If the connector shows no client signals, skip the field and say so in the caveats.
+
+**Already filled jobs:** search rows carry `job_activity` (`total_hired`, `total_offered`) and `freelancers_to_hire`. Add a parallel `filled` list to the snapshot: `"hired"` when `total_hired` reaches `freelancers_to_hire` (at least 1 when that field is missing), `"offer"` when `total_offered` is above 0, `""` otherwise. A job that has hired is still listed but is not a real window: the script leaves it out of the share <15 and shows the share already filled, a direct sign of fast closing. Skip the field when most rows have no activity record (the response says so in `job_activity_note`).
 
 Sample size: aim for 15–20 mature jobs (2 pages) for the top 5–6 sub-niches, and at least 8 for the rest. Drop clearly off-topic jobs (title matching is noisy: "retention" also returns YouTube retention, "deliverability" returns SMS-testing gigs) and set a `relevance` share for the sub-niche.
 
@@ -85,6 +89,8 @@ The connector allows ~12 requests/minute with a burst of 2–3. Send **one or tw
 Write `data/niches_<YYYY-MM-DD>.json` following `references/snapshot-schema.md`: per sub-niche the velocity probes, mature tiers, budgets and relevance. Use `velocity_override` (jobs/week) only when you estimated demand by hand (e.g. a niche with fewer open jobs than your probe offset).
 
 **Tracking closure across runs (optional, for repeat snapshots):** for each sampled mature job, store `[short_hash, created_date]` under `tracked` (hash the job ID with `scripts/jobhash.py`, never store raw IDs). On the next run, fill `seen` with the same pairs for every job on the pages you rescan (cover at least back to the oldest tracked job's date), and pass the old file as `--previous`. The report then shows the share of tracked jobs that disappeared and in how many days, a direct measure of how fast the niche hires. "Gone" means hired, closed or made private; say so.
+
+**Re-check (recommended for niches flagged "hires fast", optional otherwise):** this is the direct measure of what the open-only search hides. On the first run store `tracked` for the whole fresh cohort of the niche (every job on its first 1–2 pages), not only the mature sample. Come back 1–3 days later, rescan the same depth into `seen` (+1–2 calls per niche) and run with `--previous`: the script turns the share gone into a closing rate and a half-life, and uses that rate in the "≈" correction instead of the probe fit. Tell the user up front that the re-check needs a second visit.
 
 ### 6. Compute and render
 
@@ -107,14 +113,16 @@ The metrics (computed by the script):
 - **Avg proposals**, **share <15 proposals** (with a 90% Wilson interval and n), **share 50+**.
 - **Open windows/week** = jobs/week × share <15: the main metric, i.e. how many jobs a week a new profile can realistically win.
 - **Median $/h and fixed budget**, each shown with the number of values it rests on. Many jobs hide their budget, so a median from 1–3 values is an anecdote: say "pay data is thin" instead of quoting it as a market rate.
-- **Score** = 45% log(demand) + 35% low-competition share + 20% hourly rate, min-max normalized across the run.
+- **Score** = 45% log(demand) + 35% low-competition share + 20% hourly rate, min-max normalized across the run. It uses the floor, never the "≈" estimate.
+- **≈ estimate and half-life** (when the probes or a re-check allow it): the real posting rate if jobs did not close early, and how long half of them stay open. A short half-life (a few days) means the floor misses a lot and open windows are shorter-lived than they look.
+- **Already filled share** (when `filled` was recorded): jobs that are listed but already hired; they are excluded from the share <15.
 
 When writing findings:
 - Treat score gaps under ~10 points, or overlapping intervals, as ties. Say so rather than inventing a winner.
 - Separate volume leaders from opportunity leaders: they are rarely the same niche.
 - Name the inside-niche split when pay is bimodal: "cold email" is both $5/h appointment setting and $30–130/h outbound engineering, and the recommendation is about the second half.
 - Recommend a positioning (often a combination of two adjacent sub-niches), not just a list.
-- Caveats always include: open jobs only (jobs/week is a floor, understated most in niches that hire fastest, so a volume ranking can be biased against them), title-match overlap (the umbrella can't be summed with the rest), tier midpoints if on Basic, sample sizes, and seasonality of the snapshot date.
+- Caveats always include: open jobs only (jobs/week is a floor, understated most in niches that hire fastest, so a volume ranking can be biased against them; the share <15 is measured on jobs that survived 3–7 days, so it is usually optimistic in fast-hiring niches), title-match overlap (the umbrella can't be summed with the rest), tier midpoints if on Basic, sample sizes, and seasonality of the snapshot date.
 
 ### 8. Deliver
 

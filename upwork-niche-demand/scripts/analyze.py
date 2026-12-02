@@ -25,6 +25,11 @@ WEIGHTS = {"demand": 0.45, "low": 0.35, "pay": 0.20}
 MIN_SCORED = 5  # fewer ranked rows than this -> no composite score
 DECAY_FLAG = 0.20  # deepest probe >20% below the freshest one -> niche hires fast, demand under-counted
 MIN_TRACKED = 5  # fewer re-checkable tracked jobs than this -> no closure rate
+MAX_CLOSED_SHARE = 0.95  # cap on the share gone when turning a re-check into a closing rate
+MIN_LAM = 0.02  # per day: below this the half-life is longer than ~5 weeks and not worth quoting
+FIT_MAX_ERR = 0.15  # relative RMS error of the probe fit above which the correction is dropped
+MAX_CORRECTION = 2.0  # the corrected demand is never more than twice the plain floor
+FILLED_STATES = {"hired", "offer"}  # job_activity says the job is already (being) filled
 # A row is an umbrella if its group is one of these words (en/ru/uk) or it sets "umbrella": true.
 UMBRELLA_WORDS = {"umbrella", "зонтик", "зонтичная", "парасолька", "парасолькова"}
 
@@ -45,6 +50,10 @@ LABELS = {
         "fast": "hires fast: freshest probe used (deep probe {p}% lower), real demand is higher",
         "closed": "{s}% of {n} tracked jobs gone in {d} days",
         "qual": "with credible client: {s}% ({w}/wk)", "qual_short": "credible client: {s}% · {w}/wk",
+        "est": "≈{e}/wk corrected for jobs that closed early", "half": "half of jobs close within ~{h} d ({src})",
+        "src_recheck": "re-check", "src_probes": "probe fit", "filled": "already hired or offered: {s}% ({k}/{n})",
+        "legend_est": ("≈ is an estimate of the real posting rate if jobs did not close before the snapshot (fit of the probes, or the re-check when there is one); it never exceeds 2x the floor and does not feed the score. "
+                       "Already hired or offered jobs are excluded from the share under 15 proposals."),
     },
     "ru": {
         "title": "Спрос на Upwork по нишам", "snapshot": "Снимок",
@@ -62,6 +71,10 @@ LABELS = {
         "fast": "нанимают быстро: взята самая свежая проба (глубокая на {p}% ниже), реальный спрос выше",
         "closed": "{s}% из {n} отслеживаемых вакансий исчезли за {d} дн.",
         "qual": "с надёжным клиентом: {s}% ({w}/нед)", "qual_short": "надёжный клиент: {s}% · {w}/нед",
+        "est": "≈{e}/нед с поправкой на рано закрытые вакансии", "half": "половина вакансий закрывается за ~{h} дн ({src})",
+        "src_recheck": "повторная проверка", "src_probes": "по пробам", "filled": "уже наняли или сделали оффер: {s}% ({k}/{n})",
+        "legend_est": ("≈ — оценка реального потока, если бы вакансии не закрывались до среза (по пробам или по повторной проверке, если она есть); не больше 2× нижней границы и в балл не входит. "
+                       "Вакансии, где уже наняли или сделали оффер, не считаются в доле с <15 откликами."),
     },
     "uk": {
         "title": "Попит на Upwork за нішами", "snapshot": "Знімок",
@@ -79,6 +92,10 @@ LABELS = {
         "fast": "наймають швидко: взято найсвіжішу пробу (глибока на {p}% нижча), реальний попит вищий",
         "closed": "{s}% із {n} відстежуваних вакансій зникли за {d} дн.",
         "qual": "з надійним клієнтом: {s}% ({w}/тижд)", "qual_short": "надійний клієнт: {s}% · {w}/тижд",
+        "est": "≈{e}/тижд з поправкою на рано закриті вакансії", "half": "половина вакансій закривається за ~{h} дн ({src})",
+        "src_recheck": "повторна перевірка", "src_probes": "за пробами", "filled": "уже найняли або зробили оффер: {s}% ({k}/{n})",
+        "legend_est": ("≈ — оцінка реального потоку, якби вакансії не закривалися до зрізу (за пробами або за повторною перевіркою, якщо вона є); не більше 2× нижньої межі й у бал не входить. "
+                       "Вакансії, де вже найняли або зробили оффер, не враховуються в частці з <15 відгуків."),
     },
 }
 
@@ -204,8 +221,63 @@ def closure(cur, prev, snap, prev_snap):
     if len(elig) < MIN_TRACKED:
         return None
     gone = sum(h not in present for h in elig)
-    return {"closed_share": round(gone / len(elig), 2), "closed_n": len(elig),
-            "closed_days": round((snap - prev_snap).total_seconds() / 86400, 1)}
+    days = (snap - prev_snap).total_seconds() / 86400
+    share = gone / len(elig)
+    out = {"closed_share": round(share, 2), "closed_n": len(elig), "closed_days": round(days, 1),
+           "lam": None, "half_life_days": None}
+    if days > 0:
+        # Constant-hazard model: a share s gone after d days means each day a job closes with
+        # probability 1 - exp(-lam); capped so a niche that emptied completely stays finite.
+        lam = -math.log(1 - min(share, MAX_CLOSED_SHARE)) / days
+        out["lam"] = lam
+        out["half_life_days"] = round(math.log(2) / lam, 1) if lam > MIN_LAM else None
+    return out
+
+
+def estimate_rate(points, snapshot, lam=None):
+    """Posting rate corrected for jobs that closed before the snapshot.
+
+    A job posted a days ago is still listed with probability exp(-lam * a), so the number of jobs
+    newer than the probe is N(a) = r * (1 - exp(-lam * a)) / lam, with r the real posting rate per
+    day. Fit r (and lam, unless the re-check measured it) on the probes. Returns
+    (jobs_per_week, lam_per_day, source) or None when the data cannot support a fit: fewer than two
+    probes, probes too close in age (under 3 days apart for two probes, under 2 for three or more), or an unstable fit. The caller caps the result against
+    the plain floor from weekly_velocity.
+    """
+    pts = []
+    for offset, iso in points:
+        days = (snapshot - _utc(iso)).total_seconds() / 86400
+        if days >= 2.0 and offset > 0:  # probes younger than two days are too noisy
+            pts.append((days, float(offset)))
+    pts.sort()
+    # Two probes fix both unknowns exactly, so noise passes straight through: ask for a wider spread then.
+    if len(pts) < 2 or pts[-1][0] - pts[0][0] < (3 if len(pts) == 2 else 2):
+        return None
+
+    def g(a, lm):
+        return a if lm < 1e-9 else (1 - math.exp(-lm * a)) / lm
+
+    def fit(lm):
+        # least squares on relative errors: minimise sum(((N - r*g)/N)^2) over r
+        num = sum(g(a, lm) / n for a, n in pts)
+        den = sum((g(a, lm) / n) ** 2 for a, n in pts)
+        r = num / den
+        err = math.sqrt(sum(((n - r * g(a, lm)) / n) ** 2 for a, n in pts) / len(pts))
+        return r, err
+
+    if lam is not None:
+        r, err = fit(lam)
+        return r * 7, lam, "recheck"
+    best = None
+    for i in range(0, 151):  # lam from 0 to 1.5 per day
+        lm = i / 100
+        r, err = fit(lm)
+        if best is None or err < best[2] - 1e-12:
+            best = (r, lm, err)
+    r, lm, err = best
+    if err > FIT_MAX_ERR or lm >= 1.49:  # lam at the grid edge: the probes do not pin it down
+        return None
+    return r * 7, lm, "probes"
 
 
 def wilson(k, n, z=1.645):
@@ -245,24 +317,39 @@ def analyze(data, prev_data=None):
             prev_by[pn.get("title") or pn["name"]] = pn
     rows = []
     for n in data["niches"]:
-        decay, fast = None, False
-        if n.get("velocity_override") is not None:
-            demand = float(n["velocity_override"])
-        else:
-            rate, decay, fast = weekly_velocity(n.get("velocity", []), snap)
-            demand = rate * n.get("relevance", 1.0)
-        tiers = n.get("tiers", [])
-        k = sum(is_low(t) for t in tiers)
-        # Optional parallel list: true when the client looks credible (verified payment, spend
-        # history, non-token budget). Weak-client jobs have few proposals because nobody wants them.
-        qual = n.get("quality")
-        has_q = bool(tiers) and isinstance(qual, list) and len(qual) == len(tiers)
-        kq = sum(is_low(t) and bool(q) for t, q in zip(tiers, qual)) if has_q else None
-        low_q = kq / len(tiers) if has_q else None
         clo = None
         if prev_data:
             pn = prev_by.get(n.get("title") or n["name"])
             clo = closure(n, pn, snap, _utc(prev_data["snapshot_date"])) if pn else None
+        decay, fast = None, False
+        demand_est, lam_used, lam_src = None, None, None
+        rel = n.get("relevance", 1.0)
+        if n.get("velocity_override") is not None:
+            demand = float(n["velocity_override"])
+        else:
+            rate, decay, fast = weekly_velocity(n.get("velocity", []), snap)
+            demand = rate * rel
+            # Optional correction for jobs that closed before the snapshot (the floor stays the main number).
+            est = estimate_rate(n.get("velocity", []), snap, clo["lam"] if clo and clo["lam"] is not None else None)
+            if est and rate > 0:
+                demand_est = min(est[0], MAX_CORRECTION * rate) * rel
+                demand_est = max(demand_est, demand)
+                lam_used, lam_src = est[1], est[2]
+        half_life = round(math.log(2) / lam_used, 1) if lam_used and lam_used > MIN_LAM else None
+        tiers = n.get("tiers", [])
+        # Optional parallel list: "hired" / "offer" / "" from each job's job_activity. A job that already
+        # hired is listed but is not a real window, so it does not count towards "fewer than 15 proposals".
+        filled = n.get("filled")
+        has_f = bool(tiers) and isinstance(filled, list) and len(filled) == len(tiers)
+        is_open = [not (has_f and str(f) in FILLED_STATES) for f in (filled if has_f else [""] * len(tiers))]
+        k = sum(is_low(t) and o for t, o in zip(tiers, is_open))
+        filled_n = (len(tiers) - sum(is_open)) if has_f else None
+        # Optional parallel list: true when the client looks credible (verified payment, spend
+        # history, non-token budget). Weak-client jobs have few proposals because nobody wants them.
+        qual = n.get("quality")
+        has_q = bool(tiers) and isinstance(qual, list) and len(qual) == len(tiers)
+        kq = sum(is_low(t) and bool(q) and o for t, q, o in zip(tiers, qual, is_open)) if has_q else None
+        low_q = kq / len(tiers) if has_q else None
         avg_p = statistics.mean(tier_value(t) for t in tiers) if tiers else None
         low = k / len(tiers) if tiers else None
         over50 = sum(tier_value(t) >= 50 for t in tiers) / len(tiers) if tiers else None
@@ -285,6 +372,10 @@ def analyze(data, prev_data=None):
             "closed_share": clo["closed_share"] if clo else None,
             "closed_n": clo["closed_n"] if clo else None,
             "closed_days": clo["closed_days"] if clo else None,
+            "demand_est_wk": round(demand_est, 1) if demand_est is not None else None,
+            "half_life_days": half_life, "half_life_src": lam_src if half_life else None,
+            "filled_share": round(filled_n / len(tiers), 2) if filled_n is not None else None,
+            "filled_n": filled_n,
             # An umbrella query (e.g. "seo") overlaps every sub-niche: show it as a reference row,
             # but keep it out of the ranking and out of the score normalisation.
             "umbrella": bool(n.get("umbrella")) or str(n.get("group", "")).strip().lower() in UMBRELLA_WORDS,
@@ -331,7 +422,8 @@ def attach_previous(rows, prev_rows):
 CSV_KEYS = ["name", "group", "title", "demand_wk", "fast_hiring", "decay_pct", "avg_proposals",
             "low_comp_share", "low_ci", "share_50plus", "open_slots_wk", "low_quality_share",
             "quality_slots_wk", "hourly_median", "hourly_n", "fixed_median", "fixed_n",
-            "closed_share", "closed_n", "closed_days", "score", "sample_n", "note"]
+            "closed_share", "closed_n", "closed_days", "demand_est_wk", "half_life_days", "half_life_src",
+            "filled_share", "score", "sample_n", "note"]
 
 
 def write_csv(rows, path):
@@ -354,6 +446,23 @@ def fmt(v, prefix="", suffix=""):
 
 def esc(s):
     return html.escape(str(s))
+
+
+def est_text(r, L):
+    """'≈N/wk corrected ... · half of jobs close within ~H d' for a row, or '' when nothing was corrected."""
+    e = r.get("demand_est_wk")
+    if e is None or e <= r["demand_wk"] * 1.05:
+        return ""
+    s = L["est"].format(e=e)
+    if r.get("half_life_days"):
+        s += " · " + L["half"].format(h=r["half_life_days"], src=L["src_" + r["half_life_src"]])
+    return s
+
+
+def filled_text(r, L):
+    if r.get("filled_share") is None:
+        return ""
+    return L["filled"].format(s=round(r["filled_share"] * 100), k=r["filled_n"], n=r["sample_n"])
 
 
 def render_html(rows, data, ins, lang, path, has_prev):
@@ -406,9 +515,11 @@ def render_html(rows, data, ins, lang, path, has_prev):
         trs.append(
             f'<tr><td class="num rk">{rank if score is not None else ""}</td>'
             f'<td class="niche"><div class="nm">{esc(r["name"])}</div><div class="sub">{sub}</div>{flags}</td>'
-            + td(L["col_demand"], f'≥{r["demand_wk"]}<div class="bar"><span style="width:{bar}%"></span></div>')
+            + td(L["col_demand"], f'≥{r["demand_wk"]}' + (f'<div class="sub">{est_text(r, L)}</div>' if est_text(r, L) else "")
+                 + f'<div class="bar"><span style="width:{bar}%"></span></div>')
             + td(L["col_avgp"], fmt(r["avg_proposals"]))
-            + td(L["col_low"], f'<span class="pill {cls}">{fmt(None if low is None else round(low * 100), suffix="%")}</span>{ci_html}')
+            + td(L["col_low"], f'<span class="pill {cls}">{fmt(None if low is None else round(low * 100), suffix="%")}</span>{ci_html}'
+                 + (f'<div class="sub">{filled_text(r, L)}</div>' if filled_text(r, L) else ""))
             + td(L["col_slots"], f'{fmt(r["open_slots_wk"])}{slots_sub}')
             + td(L["col_rate"], pay(r["hourly_median"], "hourly_n"))
             + td(L["col_fixed"], pay(r["fixed_median"], "fixed_n"))
@@ -471,7 +582,7 @@ ul{{padding-left:20px}}li{{margin:6px 0}}code{{background:var(--line);padding:1p
 <h2>{L['ranking']}</h2>
 <div class="tbl"><table><thead><tr><th class="num rk">#</th><th>{L['col_niche']}</th><th class="num">{L['col_demand']}</th><th class="num">{L['col_avgp']}</th><th class="num">{L['col_low']}</th><th class="num">{L['col_slots']}</th><th class="num">{L['col_rate']}</th><th class="num">{L['col_fixed']}</th>{delta_th}<th class="num">{L['col_score']}</th></tr></thead>
 <tbody>{''.join(trs)}</tbody></table></div>
-<p class="meta">{L['legend']}</p>
+<p class="meta">{L['legend']}{(' ' + L['legend_est']) if any(est_text(r, L) or filled_text(r, L) for r in rows) else ''}</p>
 {safe_html(ins.get('changes_html', ''))}
 {f'<div class="two">{side}</div>' if side else ''}
 {section('method', L['method'])}
@@ -532,7 +643,13 @@ def render_md(rows, data, ins, lang, path, has_prev):
         if r["low_quality_share"] is not None:
             slots += f" ({L['qual'].format(s=round(r['low_quality_share'] * 100), w=r['quality_slots_wk'])})"
         pay = lambda v, k: f"${v} (n={r[k]})" if v is not None else "—"
-        cells = [str(rank) if r.get("score") is not None else "", name, f"≥{r['demand_wk']}", fmt(r["avg_proposals"]),
+        if est_text(r, L):
+            name_dem = f"≥{r['demand_wk']}<br>{est_text(r, L)}"
+        else:
+            name_dem = f"≥{r['demand_wk']}"
+        if filled_text(r, L):
+            low += f"<br>{filled_text(r, L)}"
+        cells = [str(rank) if r.get("score") is not None else "", name, name_dem, fmt(r["avg_proposals"]),
                  low, slots, pay(r["hourly_median"], "hourly_n"), pay(r["fixed_median"], "fixed_n")]
         if has_prev:
             d = r.get("delta")
@@ -547,7 +664,8 @@ def render_md(rows, data, ins, lang, path, has_prev):
                 cells.append(", ".join(bits) or "—")
         cells.append(f"**{fmt(r.get('score'))}**")
         out.append("| " + " | ".join(cells) + " |")
-    out.extend(["", f"*{L['legend']}*", ""])
+    est_note = (" " + L["legend_est"]) if any(est_text(r, L) or filled_text(r, L) for r in rows) else ""
+    out.extend(["", f"*{L['legend']}{est_note}*", ""])
     bullets("actions", L["actions"])
     bullets("caveats", L["caveats"])
     bullets("method", L["method"])
