@@ -460,6 +460,81 @@ ul{{padding-left:20px}}li{{margin:6px 0}}code{{background:var(--line);padding:1p
     Path(path).write_text(doc, encoding="utf-8")
 
 
+def md_text(s):
+    """Insights may carry simple HTML (b, i, code); turn it into Markdown and drop the rest."""
+    t = str(s)
+    for tag, mark in (("b", "**"), ("strong", "**"), ("i", "*"), ("em", "*"), ("code", "`")):
+        t = re.sub(rf"</?{tag}(\s[^>]*)?>", mark, t, flags=re.I)
+    t = re.sub(r"<br\s*/?>", " ", t, flags=re.I)
+    t = re.sub(r"<[^>]+>", "", t)
+    return html.unescape(t).replace("|", "\\|").strip()
+
+
+def render_md(rows, data, ins, lang, path, has_prev):
+    """Markdown twin of the HTML report: same cards, findings, ranking table and notes."""
+    L = LABELS[lang]
+    title = md_text(ins.get("title") or (L["title"] + (f': {data["niche"]}' if data.get("niche") else "")))
+    out = [f"# {title}", "", f"{L['snapshot']} {data['snapshot_date'][:10]} · {md_text(data.get('source', ''))}", ""]
+    for c in ins.get("cards", []):
+        out.append(f"- **{md_text(c.get('k', ''))}:** {md_text(c.get('v', ''))} — {md_text(c.get('meta', ''))}")
+    if ins.get("cards"):
+        out.append("")
+
+    def bullets(key, head):
+        if ins.get(key):
+            out.extend([f"## {head}", ""] + [f"- {md_text(x)}" for x in ins[key]] + [""])
+
+    bullets("findings", L["findings"])
+    head = ["#", L["col_niche"], L["col_demand"], L["col_avgp"], L["col_low"], L["col_slots"], L["col_rate"], L["col_fixed"]]
+    if has_prev:
+        head.append(L["col_delta"])
+    head.append(L["col_score"])
+    out.extend([f"## {L['ranking']}", "", "| " + " | ".join(head) + " |", "|" + "---|" * len(head)])
+    rank = 0
+    for r in rows:
+        if r.get("score") is not None:
+            rank += 1
+        flags = []
+        if r["fast_hiring"]:
+            flags.append(L["fast"].format(p=r["decay_pct"]))
+        if r["closed_share"] is not None:
+            flags.append(L["closed"].format(s=round(r["closed_share"] * 100), n=r["closed_n"], d=r["closed_days"]))
+        if r["umbrella"]:
+            flags.append(L["ref"])
+        if r["note"]:
+            flags.append(md_text(r["note"]))
+        name = f"**{md_text(r['name'])}**" + (f"<br>{'; '.join(flags)}" if flags else "")
+        low = "—"
+        if r["low_comp_share"] is not None:
+            low = f"{round(r['low_comp_share'] * 100)}%"
+            if r.get("low_ci"):
+                low += f" ({r['low_ci'][0]}–{r['low_ci'][1]}%, n={r['sample_n']})"
+        slots = fmt(r["open_slots_wk"])
+        if r["low_quality_share"] is not None:
+            slots += f" ({L['qual'].format(s=round(r['low_quality_share'] * 100), w=r['quality_slots_wk'])})"
+        pay = lambda v, k: f"${v} (n={r[k]})" if v is not None else "—"
+        cells = [str(rank) if r.get("score") is not None else "", name, f"≥{r['demand_wk']}", fmt(r["avg_proposals"]),
+                 low, slots, pay(r["hourly_median"], "hourly_n"), pay(r["fixed_median"], "fixed_n")]
+        if has_prev:
+            d = r.get("delta")
+            if d is None:
+                cells.append(L["new"])
+            else:
+                bits = []
+                if d["demand_pct"] is not None:
+                    bits.append(f"{d['demand_pct']:+d}%")
+                if d["low_pp"] is not None:
+                    bits.append(f"{d['low_pp']:+d} pp")
+                cells.append(", ".join(bits) or "—")
+        cells.append(f"**{fmt(r.get('score'))}**")
+        out.append("| " + " | ".join(cells) + " |")
+    out.extend(["", f"*{L['legend']}*", ""])
+    bullets("actions", L["actions"])
+    bullets("caveats", L["caveats"])
+    bullets("method", L["method"])
+    Path(path).write_text("\n".join(out).rstrip() + "\n", encoding="utf-8")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("snapshot")
@@ -480,6 +555,7 @@ def main():
     write_csv(rows, out / f"{stem}.csv")
     ins = json.loads(Path(a.insights).read_text(encoding="utf-8")) if a.insights else {}
     render_html(rows, data, ins, a.lang, out / f"{stem}.html", bool(a.previous))
+    render_md(rows, data, ins, a.lang, out / f"{stem}.md", bool(a.previous))
 
     print(f"{'score':>5} {'jobs/wk':>8} {'avgP':>6} {'<15':>5} {'90% CI':>9} {'50+':>5} {'win/wk':>7} {'$/h':>6} {'fixed':>6}  name")
     for r in rows:
@@ -493,7 +569,7 @@ def main():
     if not any(r.get("score") is not None for r in rows):
         print(f"\nNote: fewer than {MIN_SCORED} sub-niches with samples, so no composite score. "
               "Compare jobs/week, share <15 (with its interval) and pay directly.")
-    print(f"\nWrote {out / (stem + '.html')} and {out / (stem + '.csv')}")
+    print(f"\nWrote {out / (stem + '.html')}, {out / (stem + '.md')} and {out / (stem + '.csv')}")
 
 
 if __name__ == "__main__":

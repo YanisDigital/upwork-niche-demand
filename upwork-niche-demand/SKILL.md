@@ -96,7 +96,7 @@ python <skill-dir>/scripts/analyze.py data/niches_<date>.json \
   [--previous data/niches_<older-date>.json]
 ```
 
-It prints the ranked table to stdout (set `PYTHONIOENCODING=utf-8` on Windows) and writes `report/upwork_niche_demand_<date>.html` and `.csv` (`;`-separated, UTF-8 BOM, opens in Excel). With `--previous` it adds a demand and competition change column.
+It prints the ranked table to stdout (set `PYTHONIOENCODING=utf-8` on Windows) and writes `report/upwork_niche_demand_<date>.html`, `.md` (the same report as Markdown) and `.csv` (`;`-separated, UTF-8 BOM, opens in Excel). With `--previous` it adds a demand and competition change column.
 
 Run it once without `--insights` first to see the numbers, then write the insights from those numbers, then run again. Insights written before seeing the numbers tend to repeat expectations rather than findings.
 
@@ -122,7 +122,7 @@ Reply in the user's language with: the link to the HTML report, a compact table 
 
 ## Files
 
-- `scripts/analyze.py`: metrics, ranking, CSV + HTML report (labels in en/ru/uk), snapshot comparison.
+- `scripts/analyze.py`: metrics, ranking, CSV + HTML + Markdown report (labels in en/ru/uk), snapshot comparison.
 - `scripts/jobhash.py`: one-way short hashes of job IDs for closure tracking.
 - `scripts/premium.py`: premium mode; classifies sub-niches by pay against the market median, CSV + HTML report (en/ru/uk).
 - `references/premium-mode.md`: premium mode method, rate filters and the `premium_<date>.json` format.

@@ -38,7 +38,7 @@ package it with Anthropic's `skill-creator` and install the resulting `.skill` f
 ```
 upwork-niche-demand/
 ├── SKILL.md                 workflow Claude follows
-├── scripts/analyze.py       metrics, ranking, CSV + HTML report (en/ru/uk)
+├── scripts/analyze.py       metrics, ranking, CSV + HTML + Markdown report (en/ru/uk)
 ├── scripts/premium.py       premium mode: pay vs market median, CSV + HTML report
 ├── scripts/jobhash.py       one-way job-ID hashes for closure tracking
 ├── references/              connector quirks, file schemas, example sub-niche maps
