@@ -44,7 +44,7 @@ LABELS = {
         "title_q": "title", "new": "new", "ref": "reference row, overlaps the sub-niches, not ranked",
         "fast": "hires fast: freshest probe used (deep probe {p}% lower), real demand is higher",
         "closed": "{s}% of {n} tracked jobs gone in {d} days",
-        "qual": "with credible client: {s}% ({w}/wk)",
+        "qual": "with credible client: {s}% ({w}/wk)", "qual_short": "credible client: {s}% · {w}/wk",
     },
     "ru": {
         "title": "Спрос на Upwork по нишам", "snapshot": "Снимок",
@@ -61,7 +61,7 @@ LABELS = {
         "title_q": "title", "new": "новая", "ref": "справочная строка: пересекается с поднишами, не ранжируется",
         "fast": "нанимают быстро: взята самая свежая проба (глубокая на {p}% ниже), реальный спрос выше",
         "closed": "{s}% из {n} отслеживаемых вакансий исчезли за {d} дн.",
-        "qual": "с надёжным клиентом: {s}% ({w}/нед)",
+        "qual": "с надёжным клиентом: {s}% ({w}/нед)", "qual_short": "надёжный клиент: {s}% · {w}/нед",
     },
     "uk": {
         "title": "Попит на Upwork за нішами", "snapshot": "Знімок",
@@ -78,7 +78,7 @@ LABELS = {
         "title_q": "title", "new": "нова", "ref": "довідковий рядок: перетинається з піднішами, не ранжується",
         "fast": "наймають швидко: взято найсвіжішу пробу (глибока на {p}% нижча), реальний попит вищий",
         "closed": "{s}% із {n} відстежуваних вакансій зникли за {d} дн.",
-        "qual": "з надійним клієнтом: {s}% ({w}/тижд)",
+        "qual": "з надійним клієнтом: {s}% ({w}/тижд)", "qual_short": "надійний клієнт: {s}% · {w}/тижд",
     },
 }
 
@@ -375,40 +375,46 @@ def render_html(rows, data, ins, lang, path, has_prev):
             sub += f' · {L["ref"]}'
         if r["note"]:
             sub += f' · {esc(r["note"])}'
-        dem_sub = ""
+        # Long flags go under the niche name, so the number columns stay narrow and the table fits the page.
+        flags = ""
         if r["fast_hiring"]:
-            dem_sub += f'<div class="sub">{L["fast"].format(p=r["decay_pct"])}</div>'
+            flags += f'<div class="flag">{L["fast"].format(p=r["decay_pct"])}</div>'
         if r["closed_share"] is not None:
-            dem_sub += (f'<div class="sub">{L["closed"].format(s=round(r["closed_share"] * 100), n=r["closed_n"], d=r["closed_days"])}</div>')
+            flags += (f'<div class="flag">{L["closed"].format(s=round(r["closed_share"] * 100), n=r["closed_n"], d=r["closed_days"])}</div>')
         slots_sub = ""
         if r["low_quality_share"] is not None:
-            slots_sub = f'<div class="sub">{L["qual"].format(s=round(r["low_quality_share"] * 100), w=r["quality_slots_wk"])}</div>'
+            slots_sub = f'<div class="sub">{L["qual_short"].format(s=round(r["low_quality_share"] * 100), w=r["quality_slots_wk"])}</div>'
 
         def pay(v, k, prefix="$"):
             n_ = r[k]
             return (f'{fmt(v, prefix)}<div class="sub">n={n_}</div>' if v is not None else "—")
+
+        def td(label, inner, cls="num"):
+            return f'<td class="{cls}" data-label="{esc(label)}"><div class="v">{inner}</div></td>'
         delta_td = ""
         if has_prev:
             d = r.get("delta")
             if d is None:
-                delta_td = f'<td class="num"><span class="sub">{L["new"]}</span></td>'
+                delta_td = td(L["col_delta"], f'<span class="sub">{L["new"]}</span>')
             else:
                 parts = []
                 if d["demand_pct"] is not None:
                     parts.append(f'{d["demand_pct"]:+d}%')
                 if d["low_pp"] is not None:
                     parts.append(f'<span class="sub">{d["low_pp"]:+d} pp</span>')
-                delta_td = f'<td class="num">{"<br>".join(parts) or "—"}</td>'
+                delta_td = td(L["col_delta"], "<br>".join(parts) or "—")
         trs.append(
-            f'<tr><td class="num">{rank if score is not None else ""}</td>'
-            f'<td><div class="nm">{esc(r["name"])}</div><div class="sub">{sub}</div></td>'
-            f'<td class="num"><div class="bar"><span style="width:{bar}%"></span></div>≥{r["demand_wk"]}{dem_sub}</td>'
-            f'<td class="num">{fmt(r["avg_proposals"])}</td>'
-            f'<td class="num"><span class="pill {cls}">{fmt(None if low is None else round(low * 100), suffix="%")}</span>{ci_html}</td>'
-            f'<td class="num">{fmt(r["open_slots_wk"])}{slots_sub}</td>'
-            f'<td class="num">{pay(r["hourly_median"], "hourly_n")}</td>'
-            f'<td class="num">{pay(r["fixed_median"], "fixed_n")}</td>'
-            f'{delta_td}<td class="num"><b>{fmt(score)}</b></td></tr>'
+            f'<tr><td class="num rk">{rank if score is not None else ""}</td>'
+            f'<td class="niche"><div class="nm">{esc(r["name"])}</div><div class="sub">{sub}</div>{flags}</td>'
+            + td(L["col_demand"], f'≥{r["demand_wk"]}<div class="bar"><span style="width:{bar}%"></span></div>')
+            + td(L["col_avgp"], fmt(r["avg_proposals"]))
+            + td(L["col_low"], f'<span class="pill {cls}">{fmt(None if low is None else round(low * 100), suffix="%")}</span>{ci_html}')
+            + td(L["col_slots"], f'{fmt(r["open_slots_wk"])}{slots_sub}')
+            + td(L["col_rate"], pay(r["hourly_median"], "hourly_n"))
+            + td(L["col_fixed"], pay(r["fixed_median"], "fixed_n"))
+            + delta_td
+            + td(L["col_score"], f'<b>{fmt(score)}</b>')
+            + '</tr>'
         )
 
     def lst(key):
@@ -436,11 +442,24 @@ h1{{font-size:28px;margin:0 0 4px}}h2{{font-size:19px;margin:34px 0 10px}}.meta{
 .cards{{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-top:20px}}
 .card{{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}}
 .card .k{{font-size:12px;color:var(--mute);text-transform:uppercase;letter-spacing:.04em}}.card .v{{font-size:20px;font-weight:650;margin:4px 0}}
-.tbl{{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:12px}}
-table{{border-collapse:collapse;width:100%;min-width:900px}}th,td{{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}}
-th{{font-size:12px;color:var(--mute);font-weight:600;background:var(--card)}}td.num,th.num{{text-align:right;white-space:nowrap}}
-.nm{{font-weight:600}}.sub{{font-size:12px;color:var(--mute);max-width:420px}}
-.bar{{display:inline-block;width:70px;height:6px;background:var(--line);border-radius:3px;margin-right:8px;vertical-align:middle}}.bar span{{display:block;height:100%;background:var(--acc);border-radius:3px}}
+.tbl{{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}}
+table{{border-collapse:collapse;width:100%;font-size:14px}}th,td{{padding:9px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}}
+tbody tr:last-child td{{border-bottom:0}}
+th{{font-size:11.5px;line-height:1.3;color:var(--mute);font-weight:600;background:var(--card);vertical-align:bottom}}
+td.num,th.num{{text-align:right}}td.num{{white-space:nowrap}}td.num .sub{{white-space:normal;min-width:64px}}
+td.niche{{min-width:180px}}.rk{{color:var(--mute)}}
+.nm{{font-weight:600;overflow-wrap:anywhere}}.sub{{font-size:12px;line-height:1.35;color:var(--mute);overflow-wrap:anywhere}}
+.flag{{font-size:12px;line-height:1.35;color:var(--ink);background:var(--mid);border-radius:6px;padding:2px 6px;margin-top:4px;display:inline-block}}
+.bar{{width:56px;height:5px;background:var(--line);border-radius:3px;margin:5px 0 0 auto}}.bar span{{display:block;height:100%;background:var(--acc);border-radius:3px}}
+@media(max-width:820px){{
+ .tbl{{border:0;background:none;overflow:visible}}table,tbody,tr,td{{display:block;width:100%}}thead{{display:none}}
+ tr{{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:6px 12px;margin-bottom:10px}}
+ td{{border:0;padding:5px 0}}td.niche{{min-width:0;padding-bottom:8px;border-bottom:1px solid var(--line)}}td.rk:empty{{display:none}}
+ td.rk::before{{content:"#"}}td.rk{{text-align:left;font-size:12px;padding-bottom:0}}
+ td[data-label]{{display:flex;justify-content:space-between;gap:12px;white-space:normal}}
+ td[data-label]::before{{content:attr(data-label);color:var(--mute);font-size:12.5px;text-align:left;flex:0 0 46%}}
+ td[data-label] .v{{text-align:right;min-width:0}}td[data-label] .sub{{min-width:0}}.bar{{display:none}}
+}}
 .pill{{padding:2px 8px;border-radius:10px}}.pill.good{{background:var(--accs)}}.pill.mid{{background:var(--mid)}}.pill.bad{{background:var(--bad)}}
 ul{{padding-left:20px}}li{{margin:6px 0}}code{{background:var(--line);padding:1px 5px;border-radius:4px;font-size:13px}}
 .two{{display:grid;grid-template-columns:1fr 1fr;gap:16px}}@media(max-width:760px){{.two{{grid-template-columns:1fr}}}}
@@ -450,7 +469,7 @@ ul{{padding-left:20px}}li{{margin:6px 0}}code{{background:var(--line);padding:1p
 {f'<div class="cards">{cards}</div>' if cards else ''}
 {section('findings', L['findings'])}
 <h2>{L['ranking']}</h2>
-<div class="tbl"><table><thead><tr><th class="num">#</th><th>{L['col_niche']}</th><th class="num">{L['col_demand']}</th><th class="num">{L['col_avgp']}</th><th class="num">{L['col_low']}</th><th class="num">{L['col_slots']}</th><th class="num">{L['col_rate']}</th><th class="num">{L['col_fixed']}</th>{delta_th}<th class="num">{L['col_score']}</th></tr></thead>
+<div class="tbl"><table><thead><tr><th class="num rk">#</th><th>{L['col_niche']}</th><th class="num">{L['col_demand']}</th><th class="num">{L['col_avgp']}</th><th class="num">{L['col_low']}</th><th class="num">{L['col_slots']}</th><th class="num">{L['col_rate']}</th><th class="num">{L['col_fixed']}</th>{delta_th}<th class="num">{L['col_score']}</th></tr></thead>
 <tbody>{''.join(trs)}</tbody></table></div>
 <p class="meta">{L['legend']}</p>
 {safe_html(ins.get('changes_html', ''))}
