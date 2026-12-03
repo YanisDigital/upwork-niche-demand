@@ -9,18 +9,15 @@ Standard library only. See references/snapshot-schema.md for input formats.
 """
 import argparse
 import csv
-import html
 import json
 import math
 import re
 import statistics
-from datetime import datetime, timezone
-from html.parser import HTMLParser
 from pathlib import Path
 
-# Midpoints of Upwork proposal tiers (Basic plan shows only the tier).
-TIER_MID = {"<5": 2.5, "5-10": 7.5, "10-15": 12.5, "15-20": 17.5, "20-50": 35.0, "50+": 60.0}
-LOW_LIMIT = 15  # fewer than 15 proposals = a realistic chance to be noticed
+from common import (LOW_LIMIT, TIER_MID, csv_safe, esc, is_low, md_text, safe_html,  # noqa: F401 (re-exported)
+                    tier_value, utc as _utc, wilson)
+
 WEIGHTS = {"demand": 0.45, "low": 0.35, "pay": 0.20}
 MIN_SCORED = 5  # fewer ranked rows than this -> no composite score
 DECAY_FLAG = 0.20  # deepest probe >20% below the freshest one -> niche hires fast, demand under-counted
@@ -52,6 +49,13 @@ LABELS = {
         "qual": "with credible client: {s}% ({w}/wk)", "qual_short": "credible client: {s}% · {w}/wk",
         "est": "≈{e}/wk corrected for jobs that closed early", "half": "half of jobs close within ~{h} d ({src})",
         "src_recheck": "re-check", "src_probes": "probe fit", "filled": "already hired or offered: {s}% ({k}/{n})",
+        "speed": "How fast proposals arrive", "age": "Job age", "jobs": "Jobs", "under15": "Under 15 proposals", "over20": "20+ proposals",
+        "age_0-6": "under 6 h", "age_6-12": "6–12 h", "age_12-24": "12–24 h", "age_24-72": "1–3 days", "age_mature": "3–7 days (competition sample)",
+        "speed_note": ("Pooled over all sub-niches: fresh jobs from the first pages, mature jobs from the competition samples. "
+                       "Where the share under 15 proposals falls, a late proposal is one of many: apply while it is still high."),
+        "post": "When jobs are posted (UTC)", "block": "Hours, UTC", "share": "Share of jobs",
+        "post_note": ("{n} jobs posted between {a} and {b}, by posting hour in UTC. One snapshot covers only a few days, "
+                      "so weekday patterns need repeated snapshots."),
         "legend_est": ("≈ is an estimate of the real posting rate if jobs did not close before the snapshot (fit of the probes, or the re-check when there is one); it never exceeds 2x the floor and does not feed the score. "
                        "Already hired or offered jobs are excluded from the share under 15 proposals."),
     },
@@ -73,6 +77,13 @@ LABELS = {
         "qual": "с надёжным клиентом: {s}% ({w}/нед)", "qual_short": "надёжный клиент: {s}% · {w}/нед",
         "est": "≈{e}/нед с поправкой на рано закрытые вакансии", "half": "половина вакансий закрывается за ~{h} дн ({src})",
         "src_recheck": "повторная проверка", "src_probes": "по пробам", "filled": "уже наняли или сделали оффер: {s}% ({k}/{n})",
+        "speed": "Как быстро приходят отклики", "age": "Возраст вакансии", "jobs": "Вакансий", "under15": "До 15 откликов", "over20": "20+ откликов",
+        "age_0-6": "до 6 ч", "age_6-12": "6–12 ч", "age_12-24": "12–24 ч", "age_24-72": "1–3 дня", "age_mature": "3–7 дней (выборка конкуренции)",
+        "speed_note": ("Сводно по всем нишам: свежие вакансии с первых страниц, зрелые из выборок конкуренции. "
+                       "Где доля «до 15 откликов» падает, поздний отклик теряется среди многих: откликайтесь, пока она высокая."),
+        "post": "Когда публикуют вакансии (UTC)", "block": "Часы, UTC", "share": "Доля вакансий",
+        "post_note": ("{n} вакансий, опубликованных с {a} по {b}, по часу публикации в UTC. Один срез охватывает всего несколько дней, "
+                      "поэтому закономерности по дням недели видны только на повторных срезах."),
         "legend_est": ("≈ — оценка реального потока, если бы вакансии не закрывались до среза (по пробам или по повторной проверке, если она есть); не больше 2× нижней границы и в балл не входит. "
                        "Вакансии, где уже наняли или сделали оффер, не считаются в доле с <15 откликами."),
     },
@@ -94,89 +105,17 @@ LABELS = {
         "qual": "з надійним клієнтом: {s}% ({w}/тижд)", "qual_short": "надійний клієнт: {s}% · {w}/тижд",
         "est": "≈{e}/тижд з поправкою на рано закриті вакансії", "half": "половина вакансій закривається за ~{h} дн ({src})",
         "src_recheck": "повторна перевірка", "src_probes": "за пробами", "filled": "уже найняли або зробили оффер: {s}% ({k}/{n})",
+        "speed": "Як швидко надходять відгуки", "age": "Вік вакансії", "jobs": "Вакансій", "under15": "До 15 відгуків", "over20": "20+ відгуків",
+        "age_0-6": "до 6 год", "age_6-12": "6–12 год", "age_12-24": "12–24 год", "age_24-72": "1–3 дні", "age_mature": "3–7 днів (вибірка конкуренції)",
+        "speed_note": ("Зведено за всіма нішами: свіжі вакансії з перших сторінок, зрілі з вибірок конкуренції. "
+                       "Де частка «до 15 відгуків» падає, пізній відгук губиться серед багатьох: відгукуйтеся, поки вона висока."),
+        "post": "Коли публікують вакансії (UTC)", "block": "Години, UTC", "share": "Частка вакансій",
+        "post_note": ("{n} вакансій, опублікованих з {a} по {b}, за годиною публікації в UTC. Один зріз охоплює лише кілька днів, "
+                      "тому закономірності за днями тижня видно лише на повторних зрізах."),
         "legend_est": ("≈ — оцінка реального потоку, якби вакансії не закривалися до зрізу (за пробами або за повторною перевіркою, якщо вона є); не більше 2× нижньої межі й у бал не входить. "
                        "Вакансії, де вже найняли або зробили оффер, не враховуються в частці з <15 відгуків."),
     },
 }
-
-
-# --- Output safety -------------------------------------------------------------------------
-# Insights text is written by Claude after reading job posts, which are untrusted third-party
-# content. Allow only simple formatting markup in the report so nothing copied from a post can
-# run script when the HTML is opened.
-ALLOWED_TAGS = {"b", "strong", "i", "em", "code", "br", "p", "ul", "ol", "li", "h2", "h3",
-                "div", "span", "small", "table", "thead", "tbody", "tr", "th", "td"}
-VOID_TAGS = {"br"}
-SAFE_STYLE = re.compile(r"^[\w\s:;%.#,()-]*$")
-
-
-class _Sanitizer(HTMLParser):
-    def __init__(self):
-        super().__init__(convert_charrefs=True)
-        self.out = []
-        self.skip = 0  # depth inside <script>/<style>, whose content is dropped
-
-    def handle_starttag(self, tag, attrs):
-        if tag in ("script", "style"):
-            self.skip += 1
-            return
-        if self.skip or tag not in ALLOWED_TAGS:
-            return
-        kept = []
-        for k, v in attrs:
-            if v is None:
-                continue
-            low = v.lower()
-            if k == "class" or (k == "style" and SAFE_STYLE.match(v) and "url" not in low and "expression" not in low):
-                kept.append(f' {k}="{html.escape(v, quote=True)}"')
-        self.out.append(f"<{tag}{''.join(kept)}>")
-
-    def handle_startendtag(self, tag, attrs):
-        self.handle_starttag(tag, attrs)
-
-    def handle_endtag(self, tag):
-        if tag in ("script", "style"):
-            self.skip = max(0, self.skip - 1)
-            return
-        if self.skip or tag not in ALLOWED_TAGS or tag in VOID_TAGS:
-            return
-        self.out.append(f"</{tag}>")
-
-    def handle_data(self, data):
-        if not self.skip:
-            self.out.append(html.escape(data, quote=False))
-
-
-def safe_html(s):
-    """Keep simple formatting tags (class/style attributes only); escape or drop everything else."""
-    p = _Sanitizer()
-    p.feed(str(s))
-    p.close()
-    return "".join(p.out)
-
-
-def csv_safe(v):
-    """Stop spreadsheet formula injection: text cells starting with = + - @ are prefixed with '."""
-    if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r"):
-        return "'" + v
-    return v
-
-
-def tier_value(t):
-    """Tier string or exact count string -> estimated proposals."""
-    t = str(t).strip()
-    if t in TIER_MID:
-        return TIER_MID[t]
-    return float(t)  # exact count from Freelancer Plus
-
-
-def is_low(t):
-    return tier_value(t) < LOW_LIMIT
-
-
-def _utc(iso):
-    dt = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
-    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
 
 
 def weekly_velocity(points, snapshot):
@@ -280,17 +219,6 @@ def estimate_rate(points, snapshot, lam=None):
     return r * 7, lm, "probes"
 
 
-def wilson(k, n, z=1.645):
-    """90% Wilson interval for k/n, in percent."""
-    if n == 0:
-        return None
-    p = k / n
-    den = 1 + z * z / n
-    c = (p + z * z / (2 * n)) / den
-    h = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / den
-    return (round(max(0.0, c - h) * 100), round(min(1.0, c + h) * 100))
-
-
 def parse_budgets(items):
     hourly, fixed = [], []
     for b in items:
@@ -307,6 +235,76 @@ def parse_budgets(items):
         if m:
             fixed.append(float(m.group(1)))
     return hourly, fixed
+
+
+AGE_BUCKETS = [("0-6", 0, 6), ("6-12", 6, 12), ("12-24", 12, 24), ("24-72", 24, 72)]  # hours
+MIN_FRESH = 15  # fewer fresh jobs in the whole run than this -> no "how fast proposals arrive" table
+MIN_POSTED = 40  # fewer distinct posting times than this -> no posting-hours table
+POST_BLOCK = 4  # hours per block in the posting-hours table
+
+
+def _age_h(snapshot, iso):
+    return (snapshot - _utc(iso)).total_seconds() / 3600
+
+
+def response_window(data):
+    """Share of jobs still under 15 proposals (and already at 20+) by job age, pooled over the run.
+
+    Fresh jobs ([created, tier] pairs under 3 days old, from the first pages every run fetches anyway)
+    give the young buckets; the mature competition samples give the 3-7 day bucket. Returns a list of
+    {"key", "n", "low", "over20"} or None when the run recorded too few fresh jobs.
+    """
+    snap = _utc(data["snapshot_date"])
+    fresh = []
+    for n in data["niches"]:
+        for item in n.get("fresh") or []:
+            try:
+                fresh.append((_age_h(snap, item[0]), tier_value(item[1])))
+            except (ValueError, TypeError, IndexError):
+                continue
+    if len(fresh) < MIN_FRESH:
+        return None
+    out = []
+    for key, lo, hi in AGE_BUCKETS:
+        vals = [v for a, v in fresh if lo <= a < hi]
+        if vals:
+            out.append({"key": key, "n": len(vals), "low": sum(v < LOW_LIMIT for v in vals) / len(vals),
+                        "over20": sum(v >= 20 for v in vals) / len(vals)})
+    mature = [tier_value(t) for n in data["niches"] for t in n.get("tiers", []) if not n.get("umbrella")
+              and str(n.get("group", "")).strip().lower() not in UMBRELLA_WORDS]
+    if mature:
+        out.append({"key": "mature", "n": len(mature), "low": sum(v < LOW_LIMIT for v in mature) / len(mature),
+                    "over20": sum(v >= 20 for v in mature) / len(mature)})
+    return out
+
+
+def posting_hours(data):
+    """Distribution of posting times (UTC) in POST_BLOCK-hour blocks, from every job date in the run.
+
+    Dates come from fresh jobs, tracked and seen cohorts and velocity probes; duplicates are dropped.
+    Returns {"n", "first", "last", "blocks": [share per block]} or None when there are too few dates.
+    """
+    seen = set()
+    for n in data["niches"]:
+        for key in ("fresh", "tracked", "seen"):
+            for item in n.get(key) or []:
+                if isinstance(item, (list, tuple)):
+                    seen.add(str(item[0] if key == "fresh" else item[1]))
+        for p in n.get("velocity") or []:
+            seen.add(str(p[1]))
+    times = []
+    for s in seen:
+        try:
+            times.append(_utc(s))
+        except ValueError:
+            continue
+    if len(times) < MIN_POSTED:
+        return None
+    blocks = [0] * (24 // POST_BLOCK)
+    for t in times:
+        blocks[t.hour // POST_BLOCK] += 1
+    return {"n": len(times), "first": min(times).strftime("%Y-%m-%d"), "last": max(times).strftime("%Y-%m-%d"),
+            "blocks": [b / len(times) for b in blocks]}
 
 
 def analyze(data, prev_data=None):
@@ -444,10 +442,6 @@ def fmt(v, prefix="", suffix=""):
     return "—" if v is None else f"{prefix}{v}{suffix}"
 
 
-def esc(s):
-    return html.escape(str(s))
-
-
 def est_text(r, L):
     """'≈N/wk corrected ... · half of jobs close within ~H d' for a row, or '' when nothing was corrected."""
     e = r.get("demand_est_wk")
@@ -463,6 +457,53 @@ def filled_text(r, L):
     if r.get("filled_share") is None:
         return ""
     return L["filled"].format(s=round(r["filled_share"] * 100), k=r["filled_n"], n=r["sample_n"])
+
+
+def speed_rows(rw, L):
+    """[(age label, n, under-15 %, 20+ %), ...] for the response-window table."""
+    return [(L["age_" + b["key"]], b["n"], round(b["low"] * 100), round(b["over20"] * 100)) for b in rw]
+
+
+def post_rows(ph):
+    """[("00–04", share %), ...] for the posting-hours table."""
+    return [(f"{i * POST_BLOCK:02d}–{(i + 1) * POST_BLOCK:02d}", round(v * 100)) for i, v in enumerate(ph["blocks"])]
+
+
+def extras_html(data, L):
+    out = []
+    rw = response_window(data)
+    if rw:
+        def cell(label, v):
+            return f'<td class="num" data-label="{esc(label)}"><div class="v">{v}</div></td>'
+        trs = "".join(f'<tr><td class="nm">{esc(a)}</td>{cell(L["jobs"], n)}{cell(L["under15"], f"{lo}%")}{cell(L["over20"], f"{o}%")}</tr>'
+                      for a, n, lo, o in speed_rows(rw, L))
+        out.append(f'<h2>{L["speed"]}</h2><div class="tbl narrow"><table class="small"><thead><tr><th>{L["age"]}</th><th class="num">{L["jobs"]}</th>'
+                   f'<th class="num">{L["under15"]}</th><th class="num">{L["over20"]}</th></tr></thead><tbody>{trs}</tbody></table></div>'
+                   f'<p class="meta">{L["speed_note"]}</p>')
+    ph = posting_hours(data)
+    if ph:
+        top = max(ph["blocks"]) or 1
+        trs = "".join(f'<tr><td class="nm">{b}</td><td class="num" data-label="{esc(L["share"])}"><div class="v">{v}%</div></td>'
+                      f'<td><div class="hbar"><span style="width:{v / (top * 100) * 100:.0f}%"></span></div></td></tr>'
+                      for b, v in post_rows(ph))
+        out.append(f'<h2>{L["post"]}</h2><div class="tbl narrow"><table class="small"><thead><tr><th>{L["block"]}</th><th class="num">{L["share"]}</th><th></th></tr></thead>'
+                   f'<tbody>{trs}</tbody></table></div><p class="meta">{L["post_note"].format(n=ph["n"], a=ph["first"], b=ph["last"])}</p>')
+    return "".join(out)
+
+
+def extras_md(data, L):
+    out = []
+    rw = response_window(data)
+    if rw:
+        out += [f"## {L['speed']}", "", f"| {L['age']} | {L['jobs']} | {L['under15']} | {L['over20']} |", "|---|---:|---:|---:|"]
+        out += [f"| {a} | {n} | {lo}% | {o}% |" for a, n, lo, o in speed_rows(rw, L)]
+        out += ["", f"*{L['speed_note']}*", ""]
+    ph = posting_hours(data)
+    if ph:
+        out += [f"## {L['post']}", "", f"| {L['block']} | {L['share']} |", "|---|---:|"]
+        out += [f"| {b} | {v}% |" for b, v in post_rows(ph)]
+        out += ["", f"*{L['post_note'].format(n=ph['n'], a=ph['first'], b=ph['last'])}*", ""]
+    return out
 
 
 def render_html(rows, data, ins, lang, path, has_prev):
@@ -573,6 +614,7 @@ td.niche{{min-width:180px}}.rk{{color:var(--mute)}}
 }}
 .pill{{padding:2px 8px;border-radius:10px}}.pill.good{{background:var(--accs)}}.pill.mid{{background:var(--mid)}}.pill.bad{{background:var(--bad)}}
 ul{{padding-left:20px}}li{{margin:6px 0}}code{{background:var(--line);padding:1px 5px;border-radius:4px;font-size:13px}}
+table.small{{font-size:13.5px}}.tbl.narrow{{max-width:620px}}.hbar{{width:160px;height:6px;background:var(--line);border-radius:3px}}.hbar span{{display:block;height:100%;background:var(--acc);border-radius:3px}}
 .two{{display:grid;grid-template-columns:1fr 1fr;gap:16px}}@media(max-width:760px){{.two{{grid-template-columns:1fr}}}}
 </style></head><body><div class="wrap">
 <h1>{title}</h1>
@@ -583,21 +625,12 @@ ul{{padding-left:20px}}li{{margin:6px 0}}code{{background:var(--line);padding:1p
 <div class="tbl"><table><thead><tr><th class="num rk">#</th><th>{L['col_niche']}</th><th class="num">{L['col_demand']}</th><th class="num">{L['col_avgp']}</th><th class="num">{L['col_low']}</th><th class="num">{L['col_slots']}</th><th class="num">{L['col_rate']}</th><th class="num">{L['col_fixed']}</th>{delta_th}<th class="num">{L['col_score']}</th></tr></thead>
 <tbody>{''.join(trs)}</tbody></table></div>
 <p class="meta">{L['legend']}{(' ' + L['legend_est']) if any(est_text(r, L) or filled_text(r, L) for r in rows) else ''}</p>
+{extras_html(data, L)}
 {safe_html(ins.get('changes_html', ''))}
 {f'<div class="two">{side}</div>' if side else ''}
 {section('method', L['method'])}
 </div></body></html>"""
     Path(path).write_text(doc, encoding="utf-8")
-
-
-def md_text(s):
-    """Insights may carry simple HTML (b, i, code); turn it into Markdown and drop the rest."""
-    t = str(s)
-    for tag, mark in (("b", "**"), ("strong", "**"), ("i", "*"), ("em", "*"), ("code", "`")):
-        t = re.sub(rf"</?{tag}(\s[^>]*)?>", mark, t, flags=re.I)
-    t = re.sub(r"<br\s*/?>", " ", t, flags=re.I)
-    t = re.sub(r"<[^>]+>", "", t)
-    return html.unescape(t).replace("|", "\\|").strip()
 
 
 def render_md(rows, data, ins, lang, path, has_prev):
@@ -666,6 +699,7 @@ def render_md(rows, data, ins, lang, path, has_prev):
         out.append("| " + " | ".join(cells) + " |")
     est_note = (" " + L["legend_est"]) if any(est_text(r, L) or filled_text(r, L) for r in rows) else ""
     out.extend(["", f"*{L['legend']}{est_note}*", ""])
+    out.extend(extras_md(data, L))
     bullets("actions", L["actions"])
     bullets("caveats", L["caveats"])
     bullets("method", L["method"])

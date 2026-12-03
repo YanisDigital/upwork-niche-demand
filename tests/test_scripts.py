@@ -1,0 +1,234 @@
+"""Unit and regression tests for the skill's scripts. Standard library only.
+
+Run from the repository root:
+    python -m unittest discover -s tests -v
+"""
+import json
+import math
+import subprocess
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SKILL = ROOT / "upwork-niche-demand"
+SCRIPTS = SKILL / "scripts"
+GOLDEN = Path(__file__).resolve().parent / "golden"
+sys.path.insert(0, str(SCRIPTS))
+
+import analyze  # noqa: E402
+import common  # noqa: E402
+import jobhash  # noqa: E402
+import premium  # noqa: E402
+
+SNAP = datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc)
+
+
+def iso(days_ago):
+    return (SNAP - timedelta(days=days_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def probes(rate_per_day, lam, ages):
+    """Offsets a search would show for jobs posted at a steady rate that close with hazard lam."""
+    pts = []
+    for a in ages:
+        n = rate_per_day * a if lam == 0 else rate_per_day * (1 - math.exp(-lam * a)) / lam
+        pts.append([round(n), iso(a)])
+    return pts
+
+
+class CommonTests(unittest.TestCase):
+    def test_wilson_known_values(self):
+        self.assertEqual(common.wilson(29, 45), (52, 75))
+        self.assertEqual(common.wilson(0, 10), (0, 21))
+        self.assertIsNone(common.wilson(0, 0))
+
+    def test_safe_html_drops_scripts_and_handlers(self):
+        out = common.safe_html('<b onclick="x()">ok</b><script>alert(1)</script><a href="http://e">link</a>')
+        self.assertEqual(out, "<b>ok</b>link")
+
+    def test_safe_html_rejects_url_styles(self):
+        self.assertNotIn("style", common.safe_html('<span style="background:url(x)">t</span>'))
+        self.assertIn('style="color:red"', common.safe_html('<span style="color:red">t</span>'))
+
+    def test_csv_safe(self):
+        for bad in ("=1+1", "+cmd", "-2", "@x"):
+            self.assertTrue(common.csv_safe(bad).startswith("'"))
+        self.assertEqual(common.csv_safe("ok"), "ok")
+        self.assertEqual(common.csv_safe(5), 5)
+
+    def test_md_text(self):
+        self.assertEqual(common.md_text("<b>Bold</b> a|b <i>x</i><script>y</script>"), "**Bold** a\\|b *x*y")
+
+    def test_tiers(self):
+        self.assertEqual(common.tier_value("20-50"), 35.0)
+        self.assertEqual(common.tier_value("23"), 23.0)
+        self.assertTrue(common.is_low("10-15"))
+        self.assertFalse(common.is_low("15-20"))
+
+    def test_utc(self):
+        self.assertEqual(common.utc("2026-12-03T12:00:00Z"), SNAP)
+        self.assertEqual(common.utc("2026-12-03T14:00:00+02:00"), SNAP)
+        self.assertEqual(common.utc("2026-12-03T12:00:00"), SNAP)
+
+    def test_jobhash_is_short_and_stable(self):
+        h = jobhash.short_hash("2128209555758477911")
+        self.assertEqual(h, jobhash.short_hash("2128209555758477911"))
+        self.assertNotIn("2128209555758477911", h)
+
+
+class VelocityTests(unittest.TestCase):
+    def test_steady_niche(self):
+        rate, decay, fast = analyze.weekly_velocity(probes(10, 0, [3, 6, 10]), SNAP)
+        self.assertAlmostEqual(rate, 70, delta=1.5)
+        self.assertFalse(fast)
+
+    def test_fast_hiring_flag_uses_freshest_probe(self):
+        rate, decay, fast = analyze.weekly_velocity(probes(10, 0.3, [3, 10]), SNAP)
+        self.assertTrue(fast)
+        self.assertGreater(decay, 20)
+        self.assertAlmostEqual(rate, probes(10, 0.3, [3])[0][0] / 3 * 7, delta=0.5)
+
+    def test_young_probes_ignored(self):
+        self.assertEqual(analyze.weekly_velocity([[5, iso(0.2)]], SNAP), (0.0, None, False))
+
+
+class EstimateTests(unittest.TestCase):
+    def test_recovers_rate_and_lambda(self):
+        est = analyze.estimate_rate(probes(20, 0.3, [3, 6, 10]), SNAP)
+        self.assertIsNotNone(est)
+        self.assertAlmostEqual(est[0], 140, delta=140 * 0.03)
+        self.assertAlmostEqual(est[1], 0.3, delta=0.03)
+        self.assertEqual(est[2], "probes")
+
+    def test_no_closing_gives_floor(self):
+        est = analyze.estimate_rate(probes(20, 0, [3, 6, 10]), SNAP)
+        self.assertAlmostEqual(est[0], 140, delta=3)
+        self.assertLess(est[1], 0.03)
+
+    def test_refuses_weak_data(self):
+        self.assertIsNone(analyze.estimate_rate(probes(20, 0.3, [1, 1.5]), SNAP))  # too young
+        self.assertIsNone(analyze.estimate_rate(probes(20, 0.3, [3, 4.5]), SNAP))  # two probes too close
+
+    def test_recheck_lambda_is_used(self):
+        est = analyze.estimate_rate(probes(20, 0.2, [3, 8]), SNAP, lam=0.2)
+        self.assertEqual(est[2], "recheck")
+        self.assertAlmostEqual(est[0], 140, delta=4)
+
+
+class ClosureTests(unittest.TestCase):
+    def test_share_gone_and_half_life(self):
+        tracked = [[f"h{i}", iso(5)] for i in range(10)]
+        seen = [[f"h{i}", iso(5)] for i in range(5)] + [["new", iso(6)]]
+        out = analyze.closure({"seen": seen}, {"tracked": tracked}, SNAP, SNAP - timedelta(days=2))
+        self.assertEqual(out["closed_share"], 0.5)
+        self.assertAlmostEqual(out["lam"], math.log(2) / 2, places=6)
+        self.assertEqual(out["half_life_days"], 2.0)
+
+    def test_too_few_tracked(self):
+        out = analyze.closure({"seen": [["a", iso(1)]]}, {"tracked": [["a", iso(1)]]}, SNAP, SNAP - timedelta(days=1))
+        self.assertIsNone(out)
+
+
+class BudgetTests(unittest.TestCase):
+    def test_parse_budgets(self):
+        hourly, fixed = analyze.parse_budgets(["8-15/h", "15/h", "$400", "-", "$1,000"])
+        self.assertEqual(hourly, [11.5, 15.0])
+        self.assertEqual(fixed, [400.0, 1000.0])
+
+
+def niche(name, tiers, rate=10, group="Services", **extra):
+    n = {"name": name, "group": group, "title": name.lower(), "relevance": 1.0,
+         "velocity": probes(rate, 0, [3, 9]), "tiers": tiers, "budgets": ["20-30/h", "$500"]}
+    n.update(extra)
+    return n
+
+
+class AnalyzeTests(unittest.TestCase):
+    def snapshot(self, niches):
+        return {"snapshot_date": iso(0), "niche": "Test", "niches": niches}
+
+    def test_umbrella_is_reference_only(self):
+        niches = [niche(f"N{i}", ["<5", "20-50", "50+"], rate=5 + i) for i in range(5)]
+        niches.append(niche("All", ["20-50"], rate=200, group="Umbrella"))
+        rows = analyze.analyze(self.snapshot(niches))
+        umb = [r for r in rows if r["umbrella"]]
+        self.assertEqual(len(umb), 1)
+        self.assertNotIn("score", umb[0])
+        self.assertTrue(all("score" in r for r in rows if not r["umbrella"]))
+
+    def test_no_score_below_min_rows(self):
+        rows = analyze.analyze(self.snapshot([niche("A", ["<5"]), niche("B", ["50+"])]))
+        self.assertTrue(all(r.get("score") is None for r in rows))
+
+    def test_filled_jobs_leave_low_share(self):
+        n = niche("A", ["<5", "<5", "20-50", "50+"], filled=["hired", "", "", ""])
+        r = analyze.analyze(self.snapshot([n]))[0]
+        self.assertEqual(r["low_comp_share"], 0.25)
+        self.assertEqual(r["filled_share"], 0.25)
+
+    def test_response_window(self):
+        fresh = [[iso(h / 24), t] for h, t in [(2, "<5")] * 6 + [(9, "5-10")] * 5 + [(18, "20-50")] * 5]
+        data = self.snapshot([niche("A", ["20-50", "50+", "10-15"], fresh=fresh)])
+        rw = {b["key"]: b for b in analyze.response_window(data)}
+        self.assertEqual(rw["0-6"]["low"], 1.0)
+        self.assertEqual(rw["12-24"]["over20"], 1.0)
+        self.assertEqual(rw["mature"]["n"], 3)
+        self.assertIsNone(analyze.response_window(self.snapshot([niche("A", ["<5"], fresh=fresh[:3])])))
+
+    def test_posting_hours(self):
+        fresh = [[(SNAP - timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M:%SZ"), "<5"] for h in range(0, 48)]
+        ph = analyze.posting_hours(self.snapshot([niche("A", ["<5"], fresh=fresh)]))
+        self.assertGreaterEqual(ph["n"], analyze.MIN_POSTED)
+        self.assertAlmostEqual(sum(ph["blocks"]), 1.0)
+
+
+class PremiumTests(unittest.TestCase):
+    def test_parsers(self):
+        self.assertEqual(premium.parse_rate("$40.00–75.00/hr"), (40.0, 75.0))
+        self.assertIsNone(premium.parse_rate("$500"))
+        self.assertEqual(premium.parse_fixed("1,000.00"), 1000.0)
+        self.assertIsNone(premium.parse_fixed("$20"))  # token budget
+
+    def test_classify(self):
+        self.assertEqual(premium.classify(45, 13, 5, 3), "premium")
+        self.assertEqual(premium.classify(30, 13, 5, 3), "above")
+        self.assertEqual(premium.classify(15, 13, 5, 3), "market")
+        self.assertEqual(premium.classify(90, 13, 2, 3), "thin")
+
+    def test_fixed_signal_can_decide(self):
+        data = {"baseline": {"median_rate": 13, "fixed_median": 250}, "niches": [
+            {"name": "Deck", "rates": ["15/h"], "fixed": ["$1500", "$2000", "$1800", "$2500"],
+             "peer_fixed": ["$300", "$400", "$500"], "tiers": []}]}
+        rows, market = premium.analyze(data)
+        self.assertEqual(rows[0]["verdict"], "premium")
+        self.assertEqual(rows[0]["basis"], "fixed")
+
+
+class EndToEndTests(unittest.TestCase):
+    def run_script(self, *args):
+        return subprocess.run([sys.executable, *args], capture_output=True, text=True, encoding="utf-8",
+                              env={"PYTHONUTF8": "1", "PATH": "", "SYSTEMROOT": __import__("os").environ.get("SYSTEMROOT", "")})
+
+    def test_example_snapshot_all_languages(self):
+        example = SKILL / "references" / "example-snapshot-email.json"
+        date = json.loads(example.read_text(encoding="utf-8"))["snapshot_date"][:10]
+        with tempfile.TemporaryDirectory() as tmp:
+            for lang in ("en", "ru", "uk"):
+                out = Path(tmp) / lang
+                res = self.run_script(str(SCRIPTS / "analyze.py"), str(example), "--lang", lang, "--out", str(out))
+                self.assertEqual(res.returncode, 0, res.stderr)
+                stem = out / f"upwork_niche_demand_{date}"
+                for ext in (".html", ".md", ".csv"):
+                    self.assertTrue(stem.with_suffix(ext).exists(), ext)
+                self.assertNotIn("<script", stem.with_suffix(".html").read_text(encoding="utf-8").lower())
+            golden = GOLDEN / "example-snapshot-email.csv"
+            got = (Path(tmp) / "en" / f"upwork_niche_demand_{date}.csv").read_text(encoding="utf-8-sig")
+            self.assertEqual(got, golden.read_text(encoding="utf-8-sig"),
+                             "numbers changed for the example snapshot; if intended, regenerate tests/golden")
+
+
+if __name__ == "__main__":
+    unittest.main()

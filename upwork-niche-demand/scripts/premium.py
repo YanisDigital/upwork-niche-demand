@@ -9,13 +9,12 @@ Hourly rates and fixed budgets are both used. Standard library only. See referen
 """
 import argparse
 import csv
-import html
 import json
 import re
 import statistics
 from pathlib import Path
 
-from analyze import csv_safe, is_low, safe_html, wilson  # same folder
+from common import csv_safe, esc, is_low, md_text, safe_html, wilson  # same folder
 
 PREMIUM_X = 3.0   # median at least 3x the market median -> premium
 ABOVE_X = 2.0     # 2-3x -> above market (paid more, but not exceptional)
@@ -216,10 +215,6 @@ def pct(v):
     return "—" if v is None else f"{round(v * 100)}%"
 
 
-def esc(s):
-    return html.escape(str(s))
-
-
 def render_html(rows, market, data, ins, lang, path):
     L = LABELS[lang]
     base = data.get("baseline", {})
@@ -340,16 +335,6 @@ ul{{padding-left:20px}}li{{margin:6px 0}}code{{background:var(--line);padding:1p
 {section('method', L['method'])}
 </div></body></html>"""
     Path(path).write_text(doc, encoding="utf-8")
-
-
-def md_text(s):
-    """Insights may carry simple HTML (b, i, code); turn it into Markdown and drop the rest."""
-    t = str(s)
-    for tag, mark in (("b", "**"), ("strong", "**"), ("i", "*"), ("em", "*"), ("code", "`")):
-        t = re.sub(rf"</?{tag}(\s[^>]*)?>", mark, t, flags=re.I)
-    t = re.sub(r"<br\s*/?>", " ", t, flags=re.I)
-    t = re.sub(r"<[^>]+>", "", t)
-    return html.unescape(t).replace("|", "\\|").strip()
 
 
 def render_md(rows, market, data, ins, lang, path):

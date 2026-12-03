@@ -1,0 +1,18 @@
+﻿name;group;title;demand_wk;fast_hiring;decay_pct;avg_proposals;low_comp_share;low_ci;share_50plus;open_slots_wk;low_quality_share;quality_slots_wk;hourly_median;hourly_n;fixed_median;fixed_n;closed_share;closed_n;closed_days;demand_est_wk;half_life_days;half_life_src;filled_share;score;sample_n;note;demand_change_pct;low_share_change_pp
+Email marketing (umbrella);Umbrella;email marketing;40.3;False;-6;26.5;0.4;24-58%;0.15;16.1;;;37.5;6;125;8;;;;40.3;;;;;20;;;
+Klaviyo (e-commerce email/SMS);Platforms;klaviyo;39.9;True;39;25.1;0.5;33-67%;0.15;20.0;;;21.5;6;500;7;;;;61.7;3.2;probes;;79;20;;;
+GoHighLevel (CRM, funnels, automations);Adjacent;gohighlevel;41.6;False;-2;24.5;0.4;24-58%;0.1;16.6;;;24.8;2;200;11;;;;41.6;;;;77;20;;;
+Cold email / outbound;Services;cold email;25.2;False;-9;26.2;0.5;29-71%;0.17;12.6;;;25.0;3;400;6;;;;25.2;;;;75;12;;;
+Email templates / HTML;Services;email template;10.7;False;;19.1;0.5;25-75%;0.0;5.4;;;31.2;4;750;2;;;;;;;;69;8;;;
+Retention / lifecycle / CRM marketing;Services;retention + lifecycle;8.0;False;;21.6;0.64;39-82%;0.18;5.1;;;22.5;4;300;5;;;;;;;;63;11;Velocity estimated by hand: retention ~6/wk (50% relevant) + lifecycle ~2/wk (60% relevant). Sample not age-aligned.;;
+Mailchimp;Platforms;mailchimp;11.0;False;7;21.9;0.5;25-75%;0.0;5.5;;;23.8;2;1000;5;;;;12.0;23.1;probes;;61;8;;;
+SMS marketing;Services;SMS marketing;10.5;False;;21.5;0.5;27-73%;0.1;5.2;;;25.0;7;150;2;;;;;;;;61;10;;;
+Email design;Services;email design;20.5;False;6;27.9;0.46;26-68%;0.23;9.5;;;14.5;1;225;6;;;;21.9;;;;57;13;;;
+HubSpot (CRM + marketing);Platforms;hubspot;11.6;False;-5;31.0;0.2;7-46%;0.2;2.3;;;30.0;3;1500;5;;;;;;;;49;10;;;
+Email deliverability;Services;email deliverability;10.0;False;-6;33.5;0.27;13-48%;0.27;2.7;;;27.8;2;500;9;;;;10.0;;;;49;15;;;
+Email automation (flows, integrations);Services;email automation;12.7;False;;44.1;0.12;3-41%;0.5;1.6;;;30.0;3;75;2;;;;;;;;46;8;;;
+Email copywriting;Services;email copywriter;11.1;False;1;35.0;0.21;10-40%;0.21;2.3;;;22.0;9;150;6;;;;11.1;;;;40;19;;;
+Newsletter (Beehiiv, content);Services;newsletter;6.3;False;;35.8;0.1;2-35%;0.3;0.6;;;30.0;7;1000;3;;;;;;;;34;10;;;
+ActiveCampaign;Platforms;activecampaign;2.0;False;;22.8;0.44;22-70%;0.0;0.9;;;22.5;2;125;6;;;;;;;;32;9;Only 9 open jobs in total, 4 posted in the last 14 days.;;
+Marketing automation (general);Adjacent;marketing automation;5.8;False;;27.8;0.2;7-46%;0.0;1.2;;;20.0;3;475;4;;;;;;;;27;10;;;
+Lead generation (adjacent, for scale);Adjacent;lead generation;7.4;False;;;;;;;;;;0;;0;;;;;;;;;0;"Volume probe only; mostly appointment setting and data work, not email.";;

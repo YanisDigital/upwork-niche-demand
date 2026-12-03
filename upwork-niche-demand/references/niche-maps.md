@@ -7,6 +7,7 @@ Rules of thumb from testing:
 - Stemming matches "copywriter"/"copywriting" only sometimes; when in doubt probe both and keep the bigger one.
 - Generic words ("retention", "lifecycle", "automation") pull 30–50% off-topic jobs. Keep them, but set `relevance` from the sample.
 - A tool with fewer open jobs than your probe offset is tiny. Count what's there and use `velocity_override`.
+- **Renamed platforms need both names.** Clients still write the old name, and the new one is often the bigger query: on 2026-12-02 `meta ads` gave ≈290 jobs/week and `facebook ads` ≈75. A sub-niche measured on one of them was understated about 5×. Probe both (`meta ads` + `facebook ads`, `x ads` + `twitter ads`), report the larger as the volume and say the two overlap.
 
 ## Example: email marketing (tested 2026-11-30)
 
@@ -35,5 +36,5 @@ Result summary of that run (for calibration): cold email/outbound had the best c
 ## Starter maps for other niches (untested; probe and adjust)
 
 - **SEO**: `seo`, `technical seo`, `link building`, `local seo`, `shopify seo`, `seo content`, `keyword research`, `schema`, `wordpress seo`, `geo`/`aeo` (AI search), adjacent: `content writer`.
-- **Paid ads**: `facebook ads`, `meta ads`, `google ads`, `tiktok ads`, `ppc`, `linkedin ads`, `ad creative`, `media buyer`, `amazon ppc`, adjacent: `ugc`.
+- **Paid ads**: `meta ads` + `facebook ads` (one sub-niche, two probes), `google ads`, `tiktok ads`, `ppc`, `linkedin ads`, `ad creative`, `media buyer`, `amazon ppc`, adjacent: `ugc`.
 - **Automation / AI**: `n8n`, `make.com`, `zapier`, `ai agent`, `chatbot`, `gohighlevel`, `airtable`, `api integration`, `voice ai`, adjacent: `python`.

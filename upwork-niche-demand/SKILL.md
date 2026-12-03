@@ -1,6 +1,6 @@
 ---
 name: upwork-niche-demand
-description: Measures which freelance services are in demand right now on Upwork for a niche and its sub-niches, via the Upwork MCP connector. Estimates new jobs per week, competition (proposals per job), "open windows" (jobs with under 15 proposals) and pay rates, then ranks sub-niches in an HTML + CSV report with positioning advice. Use this skill whenever the user asks what is in demand on Upwork, which Upwork niche or service to pick, wants an Upwork market / demand / competition analysis, asks to compare sub-niches by number of jobs vs proposals, or wants to repeat or update a previous Upwork niche snapshot, even without saying "skill". Also use it to find non-obvious Upwork sub-niches that pay well above the market rate. Also triggers on Russian/Ukrainian such as «какие услуги востребованы на Upwork», «анализ спроса на Upwork», «соотношение вакансий и откликов», «яка ніша на Upwork», «попит на Upwork», «где платят выше рынка на Upwork», «дорогие ниши на Upwork», «де платять більше на Upwork».
+description: Measures Upwork demand, competition and pay for a niche and its sub-niches via the Upwork MCP connector, with new jobs per week, proposals per job, "open windows" (jobs under 15 proposals), hourly and fixed pay and how fast proposals arrive, then ranks sub-niches in an HTML, Markdown and CSV report with positioning advice. Use it whenever the user asks what is in demand on Upwork, which Upwork niche or service to pick, how many Upwork jobs a service gets or what it pays, wants an Upwork market or competition analysis, or wants to repeat or update an earlier snapshot, even without saying "skill". Also finds sub-niches that pay well above the market rate. Russian and Ukrainian triggers include «спрос на Upwork», «какие услуги востребованы на Upwork», «сколько платят на Upwork», «где платят выше рынка на Upwork», «попит на Upwork», «яка ніша на Upwork», «де платять більше на Upwork».
 ---
 
 # Upwork niche demand analysis
@@ -60,15 +60,17 @@ velocity (jobs/week) = N / age_in_days * 7
 
 Pick N so the job lands **3–12 days** old (busy niches N≈30–80, small ones N≈5–20). Use 2–3 probes per sub-niche at **different depths** (one near 3–4 days, one near 8–12): they agree within ~±10% in a normal niche. Every 10-job page you fetch in step 4 also gives a free probe (the last job's date at offset+10).
 
-**Survivorship bias:** the search returns only open jobs, so every probe is a floor. Jobs that were hired or closed since posting have vanished, and the deeper (older) the probe, the more it misses. If the deep probe comes out more than ~20% below the fresh one, the niche hires fast: the script then uses the freshest probe and flags the row "hires fast". Treat that flag as a finding in itself (clients here do hire quickly), and never use windows longer than ~2 weeks. Jobs/week is always reported as "≥".
+Never use a `featured: true` job as a probe (promoted jobs can sit out of date order); probe the next offset. When a platform was renamed, probe both names (`meta ads` and `facebook ads`): one name alone understated Meta Ads about 5× in testing.
 
-**Correcting for closed jobs:** with 3 probes at roughly 3, 6 and 10 days old (two probes need to be at least 3 days apart; probes under 2 days old are ignored) the script also fits the real posting rate and how fast jobs close, and shows "≈ N/week" and "half of jobs close within ~H days" under the floor. Simulations recover the rate to about ±25% at 10% probe noise, so quote it as a range, not a number; it is capped at 2× the floor, dropped when the fit is unstable, and never enters the score. The floor stays the figure for rankings.
+**Jobs that close before the snapshot:** the search lists only open jobs, so every probe is a floor, and jobs/week is always reported as "≥". If the deep probe comes out more than ~20% below the fresh one, the script uses the freshest probe and flags the row "hires fast" (a finding in itself). With 3 probes at roughly 3, 6 and 10 days old it also shows "≈ N/week" and a half-life under the floor, quoted as a range (±25%) and never used in the score. `references/closure.md` explains these layers and the optional re-check.
 
 ### 4. Competition: mature samples only
 
 Fetch `limit=10` pages at an offset where the jobs are **3 to 7 days old** (use the same window for every sub-niche so they stay comparable; older jobs have been filtered by hiring and carry more "dead" postings), and record each job's `proposals_tier` (or count) and `budget`. This age rule is the single most important lesson from testing: jobs younger than ~3 days haven't collected their proposals yet, and including them overstated how "free" a niche looked by 1.5–2× (deliverability looked like 50% low-competition in a fresh sample, 27% on mature jobs).
 
 A page at the offset where the velocity probe found 3-day-old jobs will straddle the cutoff: check each job's `created_date` against the snapshot time, drop the ones younger than 3 days (the page's first 1–3 jobs) and keep the rest. Don't jump to a much larger offset to avoid this; older jobs are also more likely to be filled and hidden.
+
+**Fresh jobs are data too:** record every job younger than 3 days that you saw anyway (the first page of a sub-niche, the dropped head of a mature page) as `fresh`: `[created_date, tier]` pairs. They stay out of the competition numbers, but pooled over the run they show how fast proposals arrive (share still under 15 at <6 h, 6–12 h, 12–24 h, 1–3 days) and when jobs are posted (hour, UTC). No extra calls.
 
 **Dead postings:** a job with few proposals is not always an open window; often nobody wants it (token budget, unverified payment, client with no spend history). If the job data shows client signals, add a parallel `quality` list to the snapshot (`true` = credible client: verified payment or spend history, and a budget that isn't a token amount like under $8/h or $100 fixed). The script then reports "low competition AND credible client" per row, and uses it in the score when every ranked row has it. If the connector shows no client signals, skip the field and say so in the caveats.
 
@@ -88,9 +90,7 @@ The connector allows ~12 requests/minute with a burst of 2–3. Send **one or tw
 
 Write `data/niches_<YYYY-MM-DD>.json` following `references/snapshot-schema.md`: per sub-niche the velocity probes, mature tiers, budgets and relevance. Use `velocity_override` (jobs/week) only when you estimated demand by hand (e.g. a niche with fewer open jobs than your probe offset).
 
-**Tracking closure across runs (optional, for repeat snapshots):** for each sampled mature job, store `[short_hash, created_date]` under `tracked` (hash the job ID with `scripts/jobhash.py`, never store raw IDs). On the next run, fill `seen` with the same pairs for every job on the pages you rescan (cover at least back to the oldest tracked job's date), and pass the old file as `--previous`. The report then shows the share of tracked jobs that disappeared and in how many days, a direct measure of how fast the niche hires. "Gone" means hired, closed or made private; say so.
-
-**Re-check (recommended for niches flagged "hires fast", optional otherwise):** this is the direct measure of what the open-only search hides. On the first run store `tracked` for the whole fresh cohort of the niche (every job on its first 1–2 pages), not only the mature sample. Come back 1–3 days later, rescan the same depth into `seen` (+1–2 calls per niche) and run with `--previous`: the script turns the share gone into a closing rate and a half-life, and uses that rate in the "≈" correction instead of the probe fit. Tell the user up front that the re-check needs a second visit.
+**Tracking and re-check (optional; recommended for niches flagged "hires fast"):** store `tracked` for the whole fresh cohort of each niche (`[short_hash, created_date]` from `scripts/jobhash.py`, never raw IDs). A second visit 1–3 days later fills `seen` and runs with `--previous`: the report then shows how many tracked jobs disappeared, a closing rate and a half-life. Steps and caveats are in `references/closure.md`; tell the user up front that it needs a second visit.
 
 ### 6. Compute and render
 
@@ -116,6 +116,8 @@ The metrics (computed by the script):
 - **Score** = 45% log(demand) + 35% low-competition share + 20% hourly rate, min-max normalized across the run. It uses the floor, never the "≈" estimate.
 - **≈ estimate and half-life** (when the probes or a re-check allow it): the real posting rate if jobs did not close early, and how long half of them stay open. A short half-life (a few days) means the floor misses a lot and open windows are shorter-lived than they look.
 - **Already filled share** (when `filled` was recorded): jobs that are listed but already hired; they are excluded from the share <15.
+- **How fast proposals arrive** and **when jobs are posted** (when `fresh` was recorded): if the share under 15 drops below half within ~12 h, tell the user that speed of response matters more than the niche choice, and name the posting hours (UTC, convert to their time zone if known).
+- Compare the volumes with `references/benchmarks.md` (same query, nearest date) to say whether a niche is big or small and whether it moved; add the run's notable numbers there.
 
 When writing findings:
 - Treat score gaps under ~10 points, or overlapping intervals, as ties. Say so rather than inventing a winner.
@@ -130,10 +132,13 @@ Reply in the user's language with: the link to the HTML report, a compact table 
 
 ## Files
 
-- `scripts/analyze.py`: metrics, ranking, CSV + HTML + Markdown report (labels in en/ru/uk), snapshot comparison.
+- `scripts/analyze.py`: metrics, ranking, CSV + HTML + Markdown report (labels in en/ru/uk), snapshot comparison, response-speed and posting-hour tables.
 - `scripts/jobhash.py`: one-way short hashes of job IDs for closure tracking.
-- `scripts/premium.py`: premium mode; classifies sub-niches by pay against the market median, CSV + HTML report (en/ru/uk).
+- `scripts/premium.py`: premium mode; classifies sub-niches by pay against the market median, CSV + HTML + Markdown report (en/ru/uk).
+- `scripts/common.py`: shared helpers (HTML sanitizer, CSV guard, tiers, dates, Wilson interval).
 - `references/premium-mode.md`: premium mode method, rate filters and the `premium_<date>.json` format.
+- `references/closure.md`: jobs that close before the snapshot: the four correction layers and the re-check.
+- `references/benchmarks.md`: measured volumes, shares and pay by date, for "is this a lot?" and seasonality.
 - `references/connector-notes.md`: Upwork MCP behaviour that the method depends on. Read before calling the API.
 - `references/snapshot-schema.md`: JSON formats for the snapshot and the insights files.
 - `references/niche-maps.md`: example sub-niche map (email marketing) with tested title queries and noise notes.

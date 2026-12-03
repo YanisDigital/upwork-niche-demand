@@ -41,9 +41,20 @@ upwork-niche-demand/
 ├── scripts/analyze.py       metrics, ranking, CSV + HTML + Markdown report (en/ru/uk)
 ├── scripts/premium.py       premium mode: pay vs market median, CSV + HTML report
 ├── scripts/jobhash.py       one-way job-ID hashes for closure tracking
-├── references/              connector quirks, file schemas, example sub-niche maps
+├── scripts/common.py        shared helpers (sanitizer, CSV guard, tiers, Wilson interval)
+├── references/              connector quirks, file schemas, closure method, benchmarks, sub-niche maps
 └── evals/                   test cases (claude plugin eval compatible)
+tests/                       unit and regression tests for the scripts (not part of the skill package)
 ```
+
+## Tests
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+Standard library only. `tests/golden/` holds the expected CSV for the bundled example snapshot; if a change
+is meant to move the numbers, regenerate it and say why in the commit. CI runs the tests on Linux and Windows.
 
 See `upwork-niche-demand/SKILL.md` for the full methodology, and
 `upwork-niche-demand/references/connector-notes.md` for the Upwork API quirks it works around.
