@@ -41,6 +41,33 @@
 
 A sub-niche with an empty `tiers` list is shown for scale but not ranked (use this for the adjacent market).
 
+### Snapshot v2: one row per job (preferred)
+
+Instead of filling the parallel lists by hand, record every job you read once, in a top-level `jobs` list, and give each niche only `name`, `group`, `title` and `velocity`. `analyze.py` builds the lists from the rows, so the age cutoffs and the credible-client rule are applied the same way every time, and it adds an overlap table (pairs of sub-niches that share at least 20% of the smaller one's jobs).
+
+```json
+"jobs": [
+  {"h": "3f9a1c2b7d", "created": "2026-11-27T09:14:00Z", "queries": ["klaviyo", "email design"],
+   "tier": "10-15", "budget": "25-40/h", "filled": "",
+   "client": {"verified": true, "spent": "1k-10k", "reviews": 3},
+   "duration": "1-3m", "off": false}
+]
+```
+
+| Field | Meaning |
+|---|---|
+| `h` | Short hash from `scripts/jobhash.py` (never the raw ID). Joins the same job across queries and runs |
+| `created` | The job's `created_date` |
+| `queries` | Every niche `title` query whose results included this job |
+| `tier` | `proposals_tier` (or the exact count as a string) |
+| `budget` | As in `budgets` above |
+| `filled` | `"hired"`, `"offer"` or `""` (see `filled` above) |
+| `client` | Bucketed client signals only: `verified` (payment verified), `spent` one of `"0"`, `"<1k"`, `"1k-10k"`, `"10k+"`, `reviews` (count). Never names, locations or exact spend |
+| `duration`, `workload`, `units` | Optional; used by sample mode (`units` = number of deliverables, for price per unit) |
+| `off` | `true` for an off-topic job; it lowers `relevance` and stays out of every number |
+
+What the script derives per niche: `tiers`, `filled` and `quality` from mature rows (3–14 days old), `budgets` from all on-topic rows, `fresh` from rows under 3 days, `tracked`/`seen` from the hashes, `relevance` = on-topic ÷ all. A list the niche already gives wins, so v1 files and mixed files still work. Credible client = verified payment, some history (spend above 0 or at least one review) and a budget that is not a token (under $8/h or $100 fixed).
+
 ## Insights: `data/insights_<YYYY-MM-DD>.json`
 
 Written by Claude after seeing the computed numbers, in the report language. Values may contain simple inline HTML (`<b>`, `<code>`).

@@ -8,6 +8,7 @@ Writes <out>/upwork_niche_demand_<date>.csv and .html and prints the ranked tabl
 Standard library only. See references/snapshot-schema.md for input formats.
 """
 import argparse
+import copy
 import csv
 import json
 import math
@@ -15,8 +16,8 @@ import re
 import statistics
 from pathlib import Path
 
-from common import (LOW_LIMIT, TIER_MID, csv_safe, esc, is_low, md_text, safe_html,  # noqa: F401 (re-exported)
-                    tier_value, utc as _utc, wilson)
+from common import (LOW_LIMIT, TIER_MID, age_days, credible, csv_safe, esc, is_low, md_text,  # noqa: F401
+                    safe_html, tier_value, utc as _utc, wilson)
 
 WEIGHTS = {"demand": 0.45, "low": 0.35, "pay": 0.20}
 MIN_SCORED = 5  # fewer ranked rows than this -> no composite score
@@ -49,6 +50,8 @@ LABELS = {
         "qual": "with credible client: {s}% ({w}/wk)", "qual_short": "credible client: {s}% · {w}/wk",
         "est": "≈{e}/wk corrected for jobs that closed early", "half": "half of jobs close within ~{h} d ({src})",
         "src_recheck": "re-check", "src_probes": "probe fit", "filled": "already hired or offered: {s}% ({k}/{n})",
+        "overlap": "Overlapping sub-niches", "pair": "Sub-niches", "shared": "Shared jobs", "of_smaller": "Share of the smaller",
+        "overlap_note": "The same job matched both title queries. Volumes of overlapping rows must not be added together; a high share also shows what clients ask for together.",
         "speed": "How fast proposals arrive", "age": "Job age", "jobs": "Jobs", "under15": "Under 15 proposals", "over20": "20+ proposals",
         "age_0-6": "under 6 h", "age_6-12": "6–12 h", "age_12-24": "12–24 h", "age_24-72": "1–3 days", "age_mature": "3–7 days (competition sample)",
         "speed_note": ("Pooled over all sub-niches: fresh jobs from the first pages, mature jobs from the competition samples. "
@@ -77,6 +80,8 @@ LABELS = {
         "qual": "с надёжным клиентом: {s}% ({w}/нед)", "qual_short": "надёжный клиент: {s}% · {w}/нед",
         "est": "≈{e}/нед с поправкой на рано закрытые вакансии", "half": "половина вакансий закрывается за ~{h} дн ({src})",
         "src_recheck": "повторная проверка", "src_probes": "по пробам", "filled": "уже наняли или сделали оффер: {s}% ({k}/{n})",
+        "overlap": "Пересечения ниш", "pair": "Ниши", "shared": "Общих вакансий", "of_smaller": "Доля от меньшей",
+        "overlap_note": "Одна и та же вакансия нашлась по обоим запросам. Объёмы пересекающихся строк нельзя складывать; высокая доля заодно показывает, что клиенты заказывают вместе.",
         "speed": "Как быстро приходят отклики", "age": "Возраст вакансии", "jobs": "Вакансий", "under15": "До 15 откликов", "over20": "20+ откликов",
         "age_0-6": "до 6 ч", "age_6-12": "6–12 ч", "age_12-24": "12–24 ч", "age_24-72": "1–3 дня", "age_mature": "3–7 дней (выборка конкуренции)",
         "speed_note": ("Сводно по всем нишам: свежие вакансии с первых страниц, зрелые из выборок конкуренции. "
@@ -105,6 +110,8 @@ LABELS = {
         "qual": "з надійним клієнтом: {s}% ({w}/тижд)", "qual_short": "надійний клієнт: {s}% · {w}/тижд",
         "est": "≈{e}/тижд з поправкою на рано закриті вакансії", "half": "половина вакансій закривається за ~{h} дн ({src})",
         "src_recheck": "повторна перевірка", "src_probes": "за пробами", "filled": "уже найняли або зробили оффер: {s}% ({k}/{n})",
+        "overlap": "Перетини ніш", "pair": "Ніші", "shared": "Спільних вакансій", "of_smaller": "Частка від меншої",
+        "overlap_note": "Та сама вакансія знайшлася за обома запитами. Обсяги рядків, що перетинаються, не можна додавати; висока частка заразом показує, що клієнти замовляють разом.",
         "speed": "Як швидко надходять відгуки", "age": "Вік вакансії", "jobs": "Вакансій", "under15": "До 15 відгуків", "over20": "20+ відгуків",
         "age_0-6": "до 6 год", "age_6-12": "6–12 год", "age_12-24": "12–24 год", "age_24-72": "1–3 дні", "age_mature": "3–7 днів (вибірка конкуренції)",
         "speed_note": ("Зведено за всіма нішами: свіжі вакансії з перших сторінок, зрілі з вибірок конкуренції. "
@@ -307,7 +314,73 @@ def posting_hours(data):
             "blocks": [b / len(times) for b in blocks]}
 
 
+MIN_OVERLAP_N = 5  # both niches need this many on-topic jobs before their overlap is shown
+MIN_OVERLAP = 0.2  # show pairs sharing at least this share of the smaller niche's jobs
+
+
+def niche_jobs(data, n):
+    """Job rows (snapshot v2) found by this niche's title query."""
+    q = n.get("title")
+    return [j for j in data.get("jobs") or [] if q and q in (j.get("queries") or [])]
+
+
+def expand_jobs(data):
+    """Snapshot v2: build each niche's tiers, budgets, quality, filled, fresh, tracked/seen and relevance
+    from the job rows, unless the niche already gives them (v1 lists win). Returns a new dict.
+
+    Competition lists use mature jobs only (3-14 days old); pay uses every on-topic job; quality comes
+    from the rule in common.credible, so it no longer depends on the model's judgement.
+    """
+    if not data.get("jobs"):
+        return data
+    data = copy.deepcopy(data)
+    snap = _utc(data["snapshot_date"])
+    for n in data["niches"]:
+        js = niche_jobs(data, n)
+        if not js:
+            continue
+        on = [j for j in js if not j.get("off")]
+        mature = [j for j in on if j.get("tier") and 3 <= age_days(j, snap) <= 14]
+        n.setdefault("tiers", [j["tier"] for j in mature])
+        n.setdefault("budgets", [j.get("budget") or "-" for j in on])
+        n.setdefault("filled", [j.get("filled") or "" for j in mature])
+        quals = [credible(j) for j in mature]
+        if mature and all(q is not None for q in quals):
+            n.setdefault("quality", quals)
+        n.setdefault("fresh", [[j["created"], j["tier"]] for j in on if j.get("tier") and age_days(j, snap) < 3])
+        if all(j.get("h") for j in on):
+            pairs = [[j["h"], j["created"]] for j in on]
+            n.setdefault("tracked", pairs)
+            n.setdefault("seen", pairs)
+        if "relevance" not in n:
+            n["relevance"] = round(len(on) / len(js), 2)
+    return data
+
+
+def overlap_pairs(data):
+    """Pairs of ranked niches whose on-topic jobs overlap: [(a, b, shared, n_a, n_b), ...], biggest share first."""
+    if not data.get("jobs"):
+        return []
+    sets = []
+    for n in data["niches"]:
+        if n.get("umbrella") or str(n.get("group", "")).strip().lower() in UMBRELLA_WORDS:
+            continue
+        hs = {j.get("h") or id(j) for j in niche_jobs(data, n) if not j.get("off")}
+        if len(hs) >= MIN_OVERLAP_N:
+            sets.append((n["name"], hs))
+    out = []
+    for i, (a, sa) in enumerate(sets):
+        for b, sb in sets[i + 1:]:
+            k = len(sa & sb)
+            if k and k / min(len(sa), len(sb)) >= MIN_OVERLAP:
+                out.append((a, b, k, len(sa), len(sb)))
+    out.sort(key=lambda t: -t[2] / min(t[3], t[4]))
+    return out
+
+
 def analyze(data, prev_data=None):
+    data = expand_jobs(data)
+    prev_data = expand_jobs(prev_data) if prev_data else prev_data
     snap = _utc(data["snapshot_date"])
     prev_by = {}
     if prev_data:
@@ -480,6 +553,14 @@ def extras_html(data, L):
         out.append(f'<h2>{L["speed"]}</h2><div class="tbl narrow"><table class="small"><thead><tr><th>{L["age"]}</th><th class="num">{L["jobs"]}</th>'
                    f'<th class="num">{L["under15"]}</th><th class="num">{L["over20"]}</th></tr></thead><tbody>{trs}</tbody></table></div>'
                    f'<p class="meta">{L["speed_note"]}</p>')
+    ov = overlap_pairs(data)
+    if ov:
+        trs = "".join(f'<tr><td class="nm">{esc(x)} + {esc(y)}</td><td class="num" data-label="{esc(L["shared"])}"><div class="v">{k}</div></td>'
+                      f'<td class="num" data-label="{esc(L["of_smaller"])}"><div class="v">{round(k / min(na, nb) * 100)}%</div></td></tr>'
+                      for x, y, k, na, nb in ov)
+        out.append(f'<h2>{L["overlap"]}</h2><div class="tbl narrow"><table class="small"><thead><tr><th>{L["pair"]}</th>'
+                   f'<th class="num">{L["shared"]}</th><th class="num">{L["of_smaller"]}</th></tr></thead><tbody>{trs}</tbody></table></div>'
+                   f'<p class="meta">{L["overlap_note"]}</p>')
     ph = posting_hours(data)
     if ph:
         top = max(ph["blocks"]) or 1
@@ -498,6 +579,11 @@ def extras_md(data, L):
         out += [f"## {L['speed']}", "", f"| {L['age']} | {L['jobs']} | {L['under15']} | {L['over20']} |", "|---|---:|---:|---:|"]
         out += [f"| {a} | {n} | {lo}% | {o}% |" for a, n, lo, o in speed_rows(rw, L)]
         out += ["", f"*{L['speed_note']}*", ""]
+    ov = overlap_pairs(data)
+    if ov:
+        out += [f"## {L['overlap']}", "", f"| {L['pair']} | {L['shared']} | {L['of_smaller']} |", "|---|---:|---:|"]
+        out += [f"| {md_text(x)} + {md_text(y)} | {k} | {round(k / min(na, nb) * 100)}% |" for x, y, k, na, nb in ov]
+        out += ["", f"*{L['overlap_note']}*", ""]
     ph = posting_hours(data)
     if ph:
         out += [f"## {L['post']}", "", f"| {L['block']} | {L['share']} |", "|---|---:|"]
@@ -715,8 +801,8 @@ def main():
     ap.add_argument("--out", default="report")
     a = ap.parse_args()
 
-    data = json.loads(Path(a.snapshot).read_text(encoding="utf-8"))
-    prev = json.loads(Path(a.previous).read_text(encoding="utf-8")) if a.previous else None
+    data = expand_jobs(json.loads(Path(a.snapshot).read_text(encoding="utf-8")))
+    prev = expand_jobs(json.loads(Path(a.previous).read_text(encoding="utf-8"))) if a.previous else None
     rows = analyze(data, prev)
     if prev:
         attach_previous(rows, analyze(prev))

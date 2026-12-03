@@ -1,6 +1,6 @@
 ---
 name: upwork-niche-demand
-description: Measures Upwork demand, competition and pay for a niche and its sub-niches via the Upwork MCP connector, with new jobs per week, proposals per job, "open windows" (jobs under 15 proposals), hourly and fixed pay and how fast proposals arrive, then ranks sub-niches in an HTML, Markdown and CSV report with positioning advice. Use it whenever the user asks what is in demand on Upwork, which Upwork niche or service to pick, how many Upwork jobs a service gets or what it pays, wants an Upwork market or competition analysis, or wants to repeat or update an earlier snapshot, even without saying "skill". Also finds sub-niches that pay well above the market rate. Russian and Ukrainian triggers include «спрос на Upwork», «какие услуги востребованы на Upwork», «сколько платят на Upwork», «где платят выше рынка на Upwork», «попит на Upwork», «яка ніша на Upwork», «де платять більше на Upwork».
+description: Measures Upwork demand, competition and pay for a niche and its sub-niches via the Upwork MCP connector, with new jobs per week, proposals per job, "open windows" (jobs under 15 proposals), hourly and fixed pay and how fast proposals arrive, then ranks sub-niches in an HTML, Markdown and CSV report with positioning advice. Use it whenever the user asks what is in demand on Upwork, which Upwork niche or service to pick, how many Upwork jobs a service gets or what it pays, wants an Upwork market or competition analysis, or wants to repeat or update an earlier snapshot, even without saying "skill". Also finds sub-niches that pay well above the market rate, and answers questions about one service's jobs (what clients order with it, price per unit, why some jobs get few proposals). Russian and Ukrainian triggers include «спрос на Upwork», «какие услуги востребованы на Upwork», «сколько платят на Upwork», «где платят выше рынка на Upwork», «попит на Upwork», «яка ніша на Upwork», «де платять більше на Upwork».
 ---
 
 # Upwork niche demand analysis
@@ -27,9 +27,10 @@ Snapshots and reports are meant to be kept, compared and shared, so they hold **
 
 Read `references/connector-notes.md` before the first API call. It lists the quirks that shape this method (no total count, cursor = offset, rate limit, title matching).
 
-## Full run, quick comparison or premium mode
+## Which mode
 
 - **Premium mode**: the user asks where the work pays well above the usual rate ("niches that pay above market", "like Solidity at $70/h"). This measures pay, not demand: read `references/premium-mode.md` and follow it instead of the workflow below. It measures the market median first, mines the `rate_min=60` feed for themes, checks each candidate's posted hourly ranges and fixed budgets (fixed budgets are compared with a generic peer deliverable, never with hourly rates), and runs `scripts/premium.py`. About 22–28 calls.
+- **Sample mode**: the question is about what is inside one service's jobs: what clients order together with it ("how many Meta Ads jobs also want Google Ads?"), the market and price per unit for one service, or why some jobs get few proposals. Read `references/sample-mode.md`: you label the jobs, `scripts/sample.py` does all the counting. About 6–15 calls.
 - **Full run** (default): the user names a niche ("email marketing", "SEO") and wants to know what's in demand. Follow all steps below. Takes ~35–45 API calls.
 - **Quick comparison**: the user is choosing between 2–4 named options ("Webflow or Framer?"). Skip the niche map and insights file: probe velocity (1–2 probes each), take one mature 10-job page each, write a small snapshot and run the script for the numbers. Answer in chat with a compact table. The script gives no composite score below 5 sub-niches (min-max scaling would turn a 2-point gap into 80 vs 20), so compare jobs/week, share <15 with its interval, and pay directly. Note jobs that accept several of the options (they show up in each sample). About 4–6 calls.
 
@@ -88,7 +89,7 @@ The connector allows ~12 requests/minute with a burst of 2–3. Send **one or tw
 
 ### 5. Write the snapshot file
 
-Write `data/niches_<YYYY-MM-DD>.json` following `references/snapshot-schema.md`: per sub-niche the velocity probes, mature tiers, budgets and relevance. Use `velocity_override` (jobs/week) only when you estimated demand by hand (e.g. a niche with fewer open jobs than your probe offset).
+Write `data/niches_<YYYY-MM-DD>.json` following `references/snapshot-schema.md`. Prefer the v2 format: one row per job you read in a top-level `jobs` list (hash, created date, the queries that found it, tier, budget, filled, bucketed client signals, `off` for off-topic), and only name, title and velocity per niche. The script then derives tiers, quality, filled, fresh, tracking and relevance with fixed rules and shows which sub-niches share jobs. The older per-niche lists still work. Use `velocity_override` (jobs/week) only when you estimated demand by hand (e.g. a niche with fewer open jobs than your probe offset).
 
 **Tracking and re-check (optional; recommended for niches flagged "hires fast"):** store `tracked` for the whole fresh cohort of each niche (`[short_hash, created_date]` from `scripts/jobhash.py`, never raw IDs). A second visit 1–3 days later fills `seen` and runs with `--previous`: the report then shows how many tracked jobs disappeared, a closing rate and a half-life. Steps and caveats are in `references/closure.md`; tell the user up front that it needs a second visit.
 
@@ -135,7 +136,9 @@ Reply in the user's language with: the link to the HTML report, a compact table 
 - `scripts/analyze.py`: metrics, ranking, CSV + HTML + Markdown report (labels in en/ru/uk), snapshot comparison, response-speed and posting-hour tables.
 - `scripts/jobhash.py`: one-way short hashes of job IDs for closure tracking.
 - `scripts/premium.py`: premium mode; classifies sub-niches by pay against the market median, CSV + HTML + Markdown report (en/ru/uk).
-- `scripts/common.py`: shared helpers (HTML sanitizer, CSV guard, tiers, dates, Wilson interval).
+- `scripts/sample.py`: sample mode; tables of labelled jobs (shares, pay, price per unit, competition) as HTML + Markdown + CSV (en/ru/uk).
+- `scripts/common.py`: shared helpers (HTML sanitizer, CSV guard, tiers, dates, budgets, credible-client rule, Wilson interval).
+- `references/sample-mode.md`: sample mode steps and the `sample_<topic>_<date>.json` format.
 - `references/premium-mode.md`: premium mode method, rate filters and the `premium_<date>.json` format.
 - `references/closure.md`: jobs that close before the snapshot: the four correction layers and the re-check.
 - `references/benchmarks.md`: measured volumes, shares and pay by date, for "is this a lot?" and seasonality.

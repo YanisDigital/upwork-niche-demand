@@ -185,6 +185,96 @@ class AnalyzeTests(unittest.TestCase):
         self.assertAlmostEqual(sum(ph["blocks"]), 1.0)
 
 
+def job(h, days, tier="<5", budget="20/h", q=("A",), **extra):
+    j = {"h": h, "created": iso(days), "queries": list(q), "tier": tier, "budget": budget,
+         "client": {"verified": True, "spent": "<1k", "reviews": 1}}
+    j.update(extra)
+    return j
+
+
+class JobRowTests(unittest.TestCase):
+    def test_parse_budget_and_token(self):
+        self.assertEqual(common.parse_budget("$8.00–15.00/hr")["mid"], 11.5)
+        self.assertEqual(common.parse_budget("1,000.00"), {"kind": "fixed", "value": 1000.0})
+        self.assertIsNone(common.parse_budget("-"))
+        self.assertTrue(common.is_token("5/h"))
+        self.assertTrue(common.is_token("$60"))
+        self.assertFalse(common.is_token("$400"))
+
+    def test_credible(self):
+        self.assertTrue(common.credible(job("a", 4)))
+        self.assertFalse(common.credible(job("a", 4, client={"verified": False, "spent": "10k+", "reviews": 5})))
+        self.assertFalse(common.credible(job("a", 4, client={"verified": True, "spent": "0", "reviews": 0})))
+        self.assertFalse(common.credible(job("a", 4, budget="$50")))
+        self.assertIsNone(common.credible({"budget": "$400"}))
+
+    def test_expand_jobs_builds_lists(self):
+        jobs = [job("a", 1), job("b", 4, "20-50"), job("c", 5, filled="hired"), job("d", 20), job("e", 4, off=True)]
+        data = {"snapshot_date": iso(0), "niches": [{"name": "A", "title": "A", "velocity": [[5, iso(4)]]},
+                                                    {"name": "B", "title": "B", "tiers": ["50+"]}],
+                "jobs": jobs + [job("f", 4, q=["B"])]}
+        out = analyze.expand_jobs(data)
+        a, b = out["niches"]
+        self.assertEqual(a["tiers"], ["20-50", "<5"])           # mature only (3-14 days), off-topic dropped
+        self.assertEqual(a["filled"], ["", "hired"])
+        self.assertEqual(a["quality"], [True, True])
+        self.assertEqual(len(a["fresh"]), 1)
+        self.assertEqual(a["relevance"], 0.8)
+        self.assertEqual(b["tiers"], ["50+"])                    # v1 list wins
+        self.assertNotIn("tiers", data["niches"][0])             # input is not mutated
+
+    def test_overlap_pairs(self):
+        jobs = [job(f"x{i}", 4, q=["A", "B"]) for i in range(3)] + [job(f"a{i}", 4) for i in range(3)] \
+            + [job(f"b{i}", 4, q=["B"]) for i in range(5)]
+        data = {"snapshot_date": iso(0), "jobs": jobs,
+                "niches": [{"name": "A", "title": "A"}, {"name": "B", "title": "B"}]}
+        self.assertEqual(analyze.overlap_pairs(data), [("A", "B", 3, 6, 8)])
+
+
+class SampleTests(unittest.TestCase):
+    def data(self):
+        jobs = [job("1", 4, "<5", "$400", units=4, labels={"kind": "only", "with": []}),
+                job("2", 5, "50+", "20/h", labels={"kind": "only", "with": ["google"]}),
+                job("3", 1, "<5", "30/h", labels={"kind": "combo", "with": ["google", "tiktok"]}),
+                job("4", 6, "10-15", "$1000", units=10, filled="hired", labels={"kind": "combo", "with": ["google"]}),
+                job("5", 4, "5-10", "$300", in_base=False, labels={"kind": "only"})]
+        return {"snapshot_date": iso(0), "title": "T", "jobs": jobs,
+                "queries": [{"title": "A", "velocity": [[10, iso(5)]], "relevance": 0.5}],
+                "tables": [{"key": "kind"}, {"key": "with", "multi": True, "empty": "nothing"}]}
+
+    def test_build(self):
+        import sample
+        res = sample.build(self.data())
+        self.assertEqual(res["base_n"], 4)
+        self.assertEqual(res["volume"][0]["wk"], 7.0)
+        kind = dict(res["tables"][0]["rows"])
+        self.assertEqual(kind["only"]["n"], 2)
+        self.assertEqual(kind["only"]["unit"], 100.0)
+        self.assertEqual(kind["only"]["low"], 0.5)               # 1 of 2 mature
+        self.assertEqual(kind["combo"]["mature_n"], 1)           # job 3 is too fresh
+        self.assertIsNone(kind["combo"]["low"])                  # the only mature job is already hired
+        with_ = dict(res["tables"][1]["rows"])
+        self.assertEqual(with_["google"]["n"], 3)
+        self.assertEqual(with_["nothing"]["n"], 1)
+
+    def test_cli_all_languages(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "s.json"
+            d = self.data()
+            d["jobs"][0]["labels"]["kind"] = "<script>alert(1)</script>"
+            src.write_text(json.dumps(d), encoding="utf-8")
+            for lang in ("en", "ru", "uk"):
+                res = subprocess.run([sys.executable, str(SCRIPTS / "sample.py"), str(src), "--lang", lang,
+                                      "--out", str(Path(tmp) / lang)], capture_output=True, text=True, encoding="utf-8",
+                                     env={"PYTHONUTF8": "1", "PATH": "",
+                                          "SYSTEMROOT": __import__("os").environ.get("SYSTEMROOT", "")})
+                self.assertEqual(res.returncode, 0, res.stderr)
+                stem = Path(tmp) / lang / f"upwork_sample_t_{iso(0)[:10]}"
+                for ext in (".html", ".md", ".csv"):
+                    self.assertTrue(stem.with_suffix(ext).exists(), ext)
+                self.assertNotIn("<script", stem.with_suffix(".html").read_text(encoding="utf-8").lower())
+
+
 class PremiumTests(unittest.TestCase):
     def test_parsers(self):
         self.assertEqual(premium.parse_rate("$40.00–75.00/hr"), (40.0, 75.0))

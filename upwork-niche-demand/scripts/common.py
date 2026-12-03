@@ -108,6 +108,58 @@ def utc(iso):
     return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
 
 
+# --- Job rows (snapshot v2 and sample files) ------------------------------------------------
+MATURE_MIN_DAYS = 3   # younger jobs have not collected their proposals yet
+MATURE_MAX_DAYS = 14  # older jobs are mostly filled or dead; keep them out of competition numbers
+TOKEN_HOURLY = 8      # an hourly midpoint below $8 is a token rate
+TOKEN_FIXED = 100     # a fixed budget below $100 is a token amount (stub milestone or test task)
+SPENT_BUCKETS = ("0", "<1k", "1k-10k", "10k+")
+
+
+def parse_budget(b):
+    """'8-15/h', '$8.00–15.00/hr', '15/h' -> hourly dict; '$400', '1,000.00' -> fixed dict; '-' -> None."""
+    s = str(b if b is not None else "").replace(",", "").replace("–", "-").replace("$", "").strip().lower()
+    if s in ("", "-", "none"):
+        return None
+    m = re.match(r"^([\d.]+)(?:\s*-\s*([\d.]+))?\s*/\s*h", s)
+    if m:
+        lo, hi = float(m.group(1)), float(m.group(2) or m.group(1))
+        lo, hi = min(lo, hi), max(lo, hi)
+        return {"kind": "hourly", "lo": lo, "hi": hi, "mid": (lo + hi) / 2}
+    m = re.match(r"^([\d.]+)$", s)
+    if m:
+        return {"kind": "fixed", "value": float(m.group(1))}
+    return None
+
+
+def is_token(budget):
+    b = parse_budget(budget) if not isinstance(budget, dict) else budget
+    if not b:
+        return False
+    return b["mid"] < TOKEN_HOURLY if b["kind"] == "hourly" else b["value"] < TOKEN_FIXED
+
+
+def credible(job):
+    """Rule-based "credible client": verified payment, some history, and a budget that is not a token.
+
+    job["client"] holds {"verified": bool, "spent": one of SPENT_BUCKETS, "reviews": int}. Returns
+    None when the row has no client block, so callers can tell "unknown" from "not credible".
+    """
+    c = job.get("client")
+    if not isinstance(c, dict):
+        return None
+    history = str(c.get("spent", "0")) != "0" or (c.get("reviews") or 0) >= 1
+    return bool(c.get("verified")) and history and not is_token(job.get("budget"))
+
+
+def age_days(job, snapshot):
+    return (snapshot - utc(job["created"])).total_seconds() / 86400
+
+
+def is_mature(job, snapshot):
+    return MATURE_MIN_DAYS <= age_days(job, snapshot) <= MATURE_MAX_DAYS
+
+
 # --- Statistics ------------------------------------------------------------------------------
 def wilson(k, n, z=1.645):
     """90% Wilson interval for k/n, in percent."""

@@ -22,6 +22,8 @@ It also supports a **quick comparison** mode for 2–4 named options (e.g. "Webf
 a **repeat-snapshot** mode that diffs a new pull against a previous one, and a **premium** mode
 that finds sub-niches paying well above the market rate (measured market median, posted hourly
 ranges and fixed budgets compared with a peer deliverable, a `rate_min` feed of high-paying jobs).
+A **sample** mode answers questions about one service's jobs (what clients order together with it,
+price per deliverable, why some jobs get few proposals): Claude labels the jobs, a script counts.
 
 ## Requirements
 
@@ -40,8 +42,9 @@ upwork-niche-demand/
 ├── SKILL.md                 workflow Claude follows
 ├── scripts/analyze.py       metrics, ranking, CSV + HTML + Markdown report (en/ru/uk)
 ├── scripts/premium.py       premium mode: pay vs market median, CSV + HTML report
+├── scripts/sample.py        sample mode: tables of labelled jobs (shares, pay, price per unit)
 ├── scripts/jobhash.py       one-way job-ID hashes for closure tracking
-├── scripts/common.py        shared helpers (sanitizer, CSV guard, tiers, Wilson interval)
+├── scripts/common.py        shared helpers (sanitizer, CSV guard, tiers, budgets, Wilson interval)
 ├── references/              connector quirks, file schemas, closure method, benchmarks, sub-niche maps
 └── evals/                   test cases (claude plugin eval compatible)
 tests/                       unit and regression tests for the scripts (not part of the skill package)
