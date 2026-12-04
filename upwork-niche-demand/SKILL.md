@@ -83,19 +83,21 @@ The same job often shows up in several sub-niche samples (an "SEO & GEO audit fo
 
 While reading the jobs, note qualitative signals for the insights: language requirements (German/French jobs got <5–10 proposals even after a week), the split between low-paid "operator" jobs ($3–15/h) and expert jobs ($25–130/h) inside one niche, agencies hiring ongoing white-label help, seasonal spikes (Black Friday, holidays).
 
-### Pace and logging
+### Pace, checkpoints and subagents
 
-The connector allows ~12 requests/minute with a burst of 2–3. Send **one or two calls per message**; on `SENSITIVE_RATE_LIMIT_EXCEEDED` just retry the same call. A full run took ~30 calls for 11 sub-niches (about 15 velocity probes and 11 mature-sample pages); add ~10 for second samples of the top niches. Append raw observations to `data/raw_notes.md` every few calls, so a context reset or rate-limit stall never loses data. Give the user a one-line progress note every ~5 sub-niches.
+The connector allows ~12 requests/minute with a burst of 2–3. Send **one or two calls per message**; on `SENSITIVE_RATE_LIMIT_EXCEEDED` just retry the same call. A full run took ~30 calls for 11 sub-niches (about 15 velocity probes and 11 mature-sample pages); add ~10 for second samples of the top niches. Give the user a one-line progress note every ~5 sub-niches.
+
+For a full run, keep the data on disk, not in the conversation: write `data/run_<date>/plan.json` first, then one part file per title query after every page (`"done": false` until finished). `scripts/merge.py data/run_<date>` shows what is done and what is next, so a context reset or a rate-limit stall costs at most one page. Where subagents are available, let one collecting subagent at a time read 3–5 queries, write their part files and return one line each: the main conversation then holds a status table instead of ~200k tokens of raw rows. Run folder format, the subagent brief and its privacy rules are in `references/collection.md`.
 
 ### 5. Write the snapshot file
 
-Write `data/niches_<YYYY-MM-DD>.json` following `references/snapshot-schema.md`. Prefer the v2 format: one row per job you read in a top-level `jobs` list (hash, created date, the queries that found it, tier, budget, filled, bucketed client signals, `off` for off-topic), and only name, title and velocity per niche. The script then derives tiers, quality, filled, fresh, tracking and relevance with fixed rules and shows which sub-niches share jobs. The older per-niche lists still work. Use `velocity_override` (jobs/week) only when you estimated demand by hand (e.g. a niche with fewer open jobs than your probe offset).
+Write `data/niches_<YYYY-MM-DD>.json` following `references/snapshot-schema.md`. Prefer the v2 format: one row per job you read in a top-level `jobs` list (hash, created date, the queries that found it, tier, budget, filled, bucketed client signals, `off` for off-topic), and only name, title and velocity per niche. The script then derives tiers, quality, filled, fresh, tracking and relevance with fixed rules and shows which sub-niches share jobs. The older per-niche lists still work. With part files, `python <skill-dir>/scripts/merge.py data/run_<date> --write data/niches_<date>.json` builds the snapshot (it dedupes jobs and strips any field that is not allowed; read its warnings). Use `velocity_override` (jobs/week) only when you estimated demand by hand (e.g. a niche with fewer open jobs than your probe offset).
 
 **Tracking and re-check (optional; recommended for niches flagged "hires fast"):** store `tracked` for the whole fresh cohort of each niche (`[short_hash, created_date]` from `scripts/jobhash.py`, never raw IDs). A second visit 1–3 days later fills `seen` and runs with `--previous`: the report then shows how many tracked jobs disappeared, a closing rate and a half-life. Steps and caveats are in `references/closure.md`; tell the user up front that it needs a second visit.
 
 ### 6. Compute and render
 
-Write `data/insights_<date>.json` (cards, findings, actions, caveats, method — schema in `references/snapshot-schema.md`), in the report language. Then run:
+Write `data/insights_<date>.json` (cards, findings, actions, caveats, method, and `positioning`: the one-sentence recommended positioning shown on top of the decision card — schema in `references/snapshot-schema.md`), in the report language. Then run:
 
 ```bash
 python <skill-dir>/scripts/analyze.py data/niches_<date>.json \
@@ -118,6 +120,9 @@ The metrics (computed by the script):
 - **≈ estimate and half-life** (when the probes or a re-check allow it): the real posting rate if jobs did not close early, and how long half of them stay open. A short half-life (a few days) means the floor misses a lot and open windows are shorter-lived than they look.
 - **Already filled share** (when `filled` was recorded): jobs that are listed but already hired; they are excluded from the share <15.
 - **How fast proposals arrive** and **when jobs are posted** (when `fresh` was recorded): if the share under 15 drops below half within ~12 h, tell the user that speed of response matters more than the niche choice, and name the posting hours (UTC, convert to their time zone if known).
+- **Decision summary** (with a score): the best-balanced row, rows within 10 points of it (a statistical tie), the row with the most windows, and a rule-based confidence (high / medium / low from the leader's sample size, interval width, ties and pay values). Quote the confidence as the script gives it; when it is low, say what more data would settle it.
+- **Reliability dot** under each share: green = n≥15 and interval ≤30 pp, amber = n≥8, red = thinner. Don't build a finding on a red row.
+- **Opportunity map**: jobs/week (log) against share <15, circle size = median $/h. Point the reader to the top-right corner and to big circles there.
 - Compare the volumes with `references/benchmarks.md` (same query, nearest date) to say whether a niche is big or small and whether it moved; add the run's notable numbers there.
 
 When writing findings:
@@ -126,6 +131,10 @@ When writing findings:
 - Name the inside-niche split when pay is bimodal: "cold email" is both $5/h appointment setting and $30–130/h outbound engineering, and the recommendation is about the second half.
 - Recommend a positioning (often a combination of two adjacent sub-niches), not just a list.
 - Caveats always include: open jobs only (jobs/week is a floor, understated most in niches that hire fastest, so a volume ranking can be biased against them; the share <15 is measured on jobs that survived 3–7 days, so it is usually optimistic in fast-hiring niches), title-match overlap (the umbrella can't be summed with the rest), tier midpoints if on Basic, sample sizes, and seasonality of the snapshot date.
+
+### Trends across snapshots
+
+With three or more snapshots of the same niche (same title queries), run `python <skill-dir>/scripts/trend.py data/niches_A.json data/niches_B.json data/niches_C.json --lang ru --out report [--insights …] [--topic …]`. It matches rows by title query and shows jobs/week and share <15 per snapshot with a sparkline on a shared scale. A demand change counts as growth or decline only above 25% and 3 jobs/week (probe noise); a competition change only when the first and last intervals don't overlap. For a seasonal hypothesis ("does demand rise in January?"), offer to schedule repeat snapshots on the same weekday (e.g. a weekly scheduled task) rather than comparing a single pair; compare snapshots taken on different weekdays or around holidays with care.
 
 ### 8. Deliver
 
@@ -137,6 +146,9 @@ Reply in the user's language with: the link to the HTML report, a compact table 
 - `scripts/jobhash.py`: one-way short hashes of job IDs for closure tracking.
 - `scripts/premium.py`: premium mode; classifies sub-niches by pay against the market median, CSV + HTML + Markdown report (en/ru/uk).
 - `scripts/sample.py`: sample mode; tables of labelled jobs (shares, pay, price per unit, competition) as HTML + Markdown + CSV (en/ru/uk).
+- `scripts/trend.py`: joins 2+ snapshots into a series per sub-niche (demand, competition, pay), HTML + Markdown + CSV.
+- `scripts/merge.py`: run folder status and merge of per-query part files into a snapshot v2, with a privacy whitelist.
+- `references/collection.md`: run folder, part files, resuming after a reset, the collecting subagent's brief.
 - `scripts/common.py`: shared helpers (HTML sanitizer, CSV guard, tiers, dates, budgets, credible-client rule, Wilson interval).
 - `references/sample-mode.md`: sample mode steps and the `sample_<topic>_<date>.json` format.
 - `references/premium-mode.md`: premium mode method, rate filters and the `premium_<date>.json` format.

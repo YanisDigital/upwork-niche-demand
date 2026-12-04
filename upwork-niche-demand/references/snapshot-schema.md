@@ -82,6 +82,7 @@ Written by Claude after seeing the computed numbers, in the report language. Val
   "actions": ["…"],
   "caveats": ["…"],
   "method": ["…"],
+  "positioning": "optional one sentence: the recommended positioning, shown on top of the decision summary",
   "changes_html": "optional extra HTML block, e.g. a table of what changed after refining"
 }
 ```

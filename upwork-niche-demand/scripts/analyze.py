@@ -33,6 +33,17 @@ UMBRELLA_WORDS = {"umbrella", "зонтик", "зонтичная", "парас�
 
 LABELS = {
     "en": {
+        "wk": "/wk", "ph": "/h",
+        "map": "Opportunity map", "map_x": "Jobs/week (log scale)", "map_y": "Share under 15 proposals",
+        "map_note": ("Each circle is a ranked sub-niche: further right = more jobs, higher = less competition, bigger = higher median $/h "
+                     "(hollow = no hourly data). The vertical line is the 90% interval of the share. Dashed lines are the medians of this run; "
+                     "the top-right corner is where volume and low competition meet."),
+        "decision": "Decision summary", "best": "Best balance", "tie": "statistical tie with: {names}",
+        "most_win": "Most windows a week", "conf": "Confidence", "conf_high": "high", "conf_mid": "medium", "conf_low": "low",
+        "why_n": "competition sample n={n}", "why_ci": "interval {w} pp wide", "why_tie": "{k} rows within {g} points",
+        "why_pay": "pay rests on {n} values", "positioning": "Recommended positioning",
+        "rel_solid": "solid sample", "rel_fair": "fair sample", "rel_thin": "thin sample",
+        "legend_rel": "Dot colour under the share: green = n≥15 and interval ≤30 pp, amber = n≥8, red = thinner (an anecdote, not a rate).",
         "title": "Upwork niche demand", "snapshot": "Snapshot",
         "findings": "Key findings", "ranking": "Sub-niche ranking", "actions": "What to do",
         "caveats": "Data limitations", "method": "Method",
@@ -63,6 +74,17 @@ LABELS = {
                        "Already hired or offered jobs are excluded from the share under 15 proposals."),
     },
     "ru": {
+        "wk": "/нед", "ph": "/ч",
+        "map": "Карта возможностей", "map_x": "Вакансий/нед (логарифмическая шкала)", "map_y": "Доля <15 откликов",
+        "map_note": ("Каждый круг — ниша из рейтинга: правее = больше вакансий, выше = меньше конкуренция, крупнее = выше медиана $/ч "
+                     "(пустой круг — нет почасовых данных). Вертикальная черта — 90% интервал доли. Пунктир — медианы этого среза; "
+                     "правый верхний угол — где сходятся объём и низкая конкуренция."),
+        "decision": "Итог по данным", "best": "Лучший баланс", "tie": "статистическая ничья с: {names}",
+        "most_win": "Больше всего «окон» в неделю", "conf": "Уверенность", "conf_high": "высокая", "conf_mid": "средняя", "conf_low": "низкая",
+        "why_n": "выборка конкуренции n={n}", "why_ci": "интервал шириной {w} п.п.", "why_tie": "{k} ниш в пределах {g} баллов",
+        "why_pay": "оплата по {n} значениям", "positioning": "Рекомендуемое позиционирование",
+        "rel_solid": "надёжная выборка", "rel_fair": "средняя выборка", "rel_thin": "мало данных",
+        "legend_rel": "Цвет точки под долей: зелёный = n≥15 и интервал ≤30 п.п., жёлтый = n≥8, красный = меньше (это иллюстрация, а не показатель).",
         "title": "Спрос на Upwork по нишам", "snapshot": "Снимок",
         "findings": "Главные выводы", "ranking": "Рейтинг ниш", "actions": "Что делать",
         "caveats": "Ограничения данных", "method": "Методика",
@@ -93,6 +115,17 @@ LABELS = {
                        "Вакансии, где уже наняли или сделали оффер, не считаются в доле с <15 откликами."),
     },
     "uk": {
+        "wk": "/тижд", "ph": "/год",
+        "map": "Карта можливостей", "map_x": "Вакансій/тижд (логарифмічна шкала)", "map_y": "Частка <15 відгуків",
+        "map_note": ("Кожне коло — ніша з рейтингу: правіше = більше вакансій, вище = менша конкуренція, більше коло = вища медіана $/год "
+                     "(порожнє коло — немає погодинних даних). Вертикальна риска — 90% інтервал частки. Пунктир — медіани цього зрізу; "
+                     "правий верхній кут — де сходяться обсяг і низька конкуренція."),
+        "decision": "Підсумок за даними", "best": "Найкращий баланс", "tie": "статистична нічия з: {names}",
+        "most_win": "Найбільше «вікон» на тиждень", "conf": "Впевненість", "conf_high": "висока", "conf_mid": "середня", "conf_low": "низька",
+        "why_n": "вибірка конкуренції n={n}", "why_ci": "інтервал шириною {w} в.п.", "why_tie": "{k} ніш у межах {g} балів",
+        "why_pay": "оплата за {n} значеннями", "positioning": "Рекомендоване позиціонування",
+        "rel_solid": "надійна вибірка", "rel_fair": "середня вибірка", "rel_thin": "мало даних",
+        "legend_rel": "Колір точки під часткою: зелений = n≥15 та інтервал ≤30 в.п., жовтий = n≥8, червоний = менше (це ілюстрація, а не показник).",
         "title": "Попит на Upwork за нішами", "snapshot": "Знімок",
         "findings": "Головні висновки", "ranking": "Рейтинг ніш", "actions": "Що робити",
         "caveats": "Обмеження даних", "method": "Методика",
@@ -592,6 +625,143 @@ def extras_md(data, L):
     return out
 
 
+TIE_GAP = 10  # score points: rows closer than this to the leader are a statistical tie
+REL_SOLID_N, REL_FAIR_N, REL_SOLID_CI = 15, 8, 30
+
+
+def reliability(r):
+    """'solid' / 'fair' / 'thin' from the competition sample size and the width of its interval."""
+    n, ci = r.get("sample_n") or 0, r.get("low_ci")
+    width = ci[1] - ci[0] if ci else 100
+    if n >= REL_SOLID_N and width <= REL_SOLID_CI:
+        return "solid"
+    return "fair" if n >= REL_FAIR_N else "thin"
+
+
+def decision(rows):
+    """What the numbers alone say: the best-balanced row, rows tied with it, the most windows, and a confidence level.
+
+    Confidence is rule-based so it reads the same in every run: high = leader has a solid sample, no tie and pay
+    from at least 3 values; low = leader's sample is thin or 3+ rows are tied; medium otherwise.
+    """
+    ranked = [r for r in rows if r.get("score") is not None]
+    if not ranked:
+        return None
+    best = max(ranked, key=lambda r: r["score"])
+    ties = [r for r in ranked if r is not best and best["score"] - r["score"] < TIE_GAP]
+    win = max((r for r in ranked if r.get("open_slots_wk") is not None), key=lambda r: r["open_slots_wk"], default=None)
+    rel = reliability(best)
+    pay_n = max(best.get("hourly_n") or 0, best.get("fixed_n") or 0)
+    if rel == "thin" or len(ties) >= 2:
+        conf = "low"
+    elif rel == "solid" and not ties and pay_n >= 3:
+        conf = "high"
+    else:
+        conf = "mid"
+    ci = best.get("low_ci")
+    return {"best": best, "ties": ties, "win": win, "conf": conf, "pay_n": pay_n,
+            "ci_w": ci[1] - ci[0] if ci else None}
+
+
+def decision_html(dec, ins, L):
+    if not dec:
+        return ""
+    b = dec["best"]
+    why = [L["why_n"].format(n=b["sample_n"])]
+    if dec["ci_w"] is not None:
+        why.append(L["why_ci"].format(w=dec["ci_w"]))
+    if dec["ties"]:
+        why.append(L["why_tie"].format(k=len(dec["ties"]) + 1, g=TIE_GAP))
+    why.append(L["why_pay"].format(n=dec["pay_n"]))
+    low = "—" if b["low_comp_share"] is None else f'{round(b["low_comp_share"] * 100)}%'
+    nums = f'≥{b["demand_wk"]}{L["wk"]} · {low} &lt;15 · {fmt(b["hourly_median"], "$")}{L["ph"]}'
+    tie = (f'<div class="meta">{esc(L["tie"].format(names=", ".join(r["name"] for r in dec["ties"])))}</div>'
+           if dec["ties"] else "")
+    win = ""
+    if dec["win"] is not None and dec["win"] is not b:
+        win = (f'<div class="card"><div class="k">{L["most_win"]}</div><div class="v">{esc(dec["win"]["name"])}</div>'
+               f'<div class="meta">{dec["win"]["open_slots_wk"]}{L["wk"]}</div></div>')
+    pos = ins.get("positioning")
+    pos_html = (f'<div class="card wide"><div class="k">{L["positioning"]}</div><div class="v">{safe_html(pos)}</div></div>'
+                if pos else "")
+    return (f'<h2>{L["decision"]}</h2><div class="cards">{pos_html}'
+            f'<div class="card"><div class="k">{L["best"]}</div><div class="v">{esc(b["name"])}</div><div class="meta">{nums}</div>{tie}</div>'
+            f'{win}<div class="card"><div class="k">{L["conf"]}</div><div class="v"><span class="conf {dec["conf"]}">'
+            f'{L["conf_" + dec["conf"]]}</span></div><div class="meta">{esc("; ".join(why))}</div></div></div>')
+
+
+def decision_md(dec, ins, L):
+    if not dec:
+        return []
+    b = dec["best"]
+    out = [f"## {L['decision']}", ""]
+    if ins.get("positioning"):
+        out.append(f"- **{L['positioning']}:** {md_text(ins['positioning'])}")
+    low = "—" if b["low_comp_share"] is None else f"{round(b['low_comp_share'] * 100)}%"
+    line = f"- **{L['best']}:** {md_text(b['name'])} (≥{b['demand_wk']}{L['wk']}, {low} <15, {fmt(b['hourly_median'], '$')}{L['ph']})"
+    if dec["ties"]:
+        line += "; " + md_text(L["tie"].format(names=", ".join(r["name"] for r in dec["ties"])))
+    out.append(line)
+    if dec["win"] is not None and dec["win"] is not b:
+        out.append(f"- **{L['most_win']}:** {md_text(dec['win']['name'])} ({dec['win']['open_slots_wk']}{L['wk']})")
+    why = [L["why_n"].format(n=b["sample_n"])]
+    if dec["ci_w"] is not None:
+        why.append(L["why_ci"].format(w=dec["ci_w"]))
+    if dec["ties"]:
+        why.append(L["why_tie"].format(k=len(dec["ties"]) + 1, g=TIE_GAP))
+    why.append(L["why_pay"].format(n=dec["pay_n"]))
+    out += [f"- **{L['conf']}:** {L['conf_' + dec['conf']]} ({'; '.join(why)})", ""]
+    return out
+
+
+def opportunity_svg(rows, L):
+    """Bubble chart: x = jobs/week (log), y = share under 15 with its interval, size = median $/h. Ranked rows only."""
+    pts = [r for r in rows if r.get("score") is not None and r["low_comp_share"] is not None and r["demand_wk"] > 0]
+    if len(pts) < 3:
+        return ""
+    W, H, ml, mr, mt, mb = 760, 400, 56, 24, 16, 46
+    lo_d, hi_d = min(r["demand_wk"] for r in pts), max(r["demand_wk"] for r in pts)
+    lx0, lx1 = math.log10(lo_d) - 0.1, math.log10(hi_d) + 0.1
+    ymax = min(100, max(10, math.ceil(max((r["low_ci"] or (0, 0))[1] for r in pts) / 10) * 10))
+
+    def X(d):
+        return ml + (math.log10(d) - lx0) / (lx1 - lx0) * (W - ml - mr)
+
+    def Y(p):
+        return mt + (1 - p / ymax) * (H - mt - mb)
+    rates = [r["hourly_median"] for r in pts if r["hourly_median"] is not None]
+    rmin, rmax = (min(rates), max(rates)) if rates else (0, 0)
+    out = [f'<svg class="omap" viewBox="0 0 {W} {H}" role="img" aria-label="{esc(L["map"])}">']
+    for p in range(0, ymax + 1, 10 if ymax <= 60 else 20):
+        out.append(f'<line class="grid" x1="{ml}" x2="{W - mr}" y1="{Y(p):.1f}" y2="{Y(p):.1f}"/>'
+                   f'<text class="ax" x="{ml - 6}" y="{Y(p) + 4:.1f}" text-anchor="end">{p}%</text>')
+    for d in (1, 2, 5, 10, 20, 50, 100, 200, 500, 1000):
+        if lx0 <= math.log10(d) <= lx1:
+            out.append(f'<line class="grid" x1="{X(d):.1f}" x2="{X(d):.1f}" y1="{mt}" y2="{H - mb}"/>'
+                       f'<text class="ax" x="{X(d):.1f}" y="{H - mb + 16}" text-anchor="middle">{d}</text>')
+    md_ = statistics.median(r["demand_wk"] for r in pts)
+    ml_ = statistics.median(r["low_comp_share"] for r in pts) * 100
+    out.append(f'<line class="med" x1="{X(md_):.1f}" x2="{X(md_):.1f}" y1="{mt}" y2="{H - mb}"/>'
+               f'<line class="med" x1="{ml}" x2="{W - mr}" y1="{Y(ml_):.1f}" y2="{Y(ml_):.1f}"/>')
+    out.append(f'<text class="ax" x="{(ml + W - mr) / 2}" y="{H - 8}" text-anchor="middle">{esc(L["map_x"])}</text>'
+               f'<text class="ax" transform="translate(14 {(mt + H - mb) / 2}) rotate(-90)" text-anchor="middle">{esc(L["map_y"])}</text>')
+    for r in sorted(pts, key=lambda r: -(r["hourly_median"] or 0)):
+        x, y = X(r["demand_wk"]), Y(r["low_comp_share"] * 100)
+        if r["low_ci"]:
+            out.append(f'<line class="ci" x1="{x:.1f}" x2="{x:.1f}" y1="{Y(min(ymax, r["low_ci"][1])):.1f}" y2="{Y(r["low_ci"][0]):.1f}"/>')
+        rate = r["hourly_median"]
+        rad = 6 if rate is None or rmax == rmin else 6 + 12 * math.sqrt((rate - rmin) / (rmax - rmin))
+        cls = "dot" if rate is not None else "dot empty"
+        tip = f'{r["name"]}: ≥{r["demand_wk"]}{L["wk"]}, {round(r["low_comp_share"] * 100)}% <15, {fmt(rate, "$")}{L["ph"]}'
+        out.append(f'<circle class="{cls}" cx="{x:.1f}" cy="{y:.1f}" r="{rad:.1f}"><title>{esc(tip)}</title></circle>')
+        name = r["name"] if len(r["name"]) <= 26 else r["name"][:25] + "…"
+        left = x > W * 0.72
+        out.append(f'<text class="lb" x="{x + (-rad - 4 if left else rad + 4):.1f}" y="{y + 4:.1f}" '
+                   f'text-anchor="{"end" if left else "start"}">{esc(name)}</text>')
+    out.append("</svg>")
+    return (f'<h2>{L["map"]}</h2><div class="mapbox">{"".join(out)}</div><p class="meta">{L["map_note"]}</p>')
+
+
 def render_html(rows, data, ins, lang, path, has_prev):
     L = LABELS[lang]
     max_d = max((r["demand_wk"] for r in rows), default=1) or 1
@@ -605,7 +775,9 @@ def render_html(rows, data, ins, lang, path, has_prev):
         low = r["low_comp_share"]
         cls = "" if low is None else ("good" if low >= 0.35 else "mid" if low >= 0.2 else "bad")
         ci = r.get("low_ci")
-        ci_html = f'<div class="sub">{ci[0]}–{ci[1]}% · n={r["sample_n"]}</div>' if ci else ""
+        rel = reliability(r)
+        ci_html = (f'<div class="sub"><span class="rel {rel}" title="{esc(L["rel_" + rel])}">●</span> '
+                   f'{ci[0]}–{ci[1]}% · n={r["sample_n"]}</div>') if ci else ""
         sub = f'{esc(r["group"])} · {L["title_q"]}: «{esc(r["title"])}»'
         if r["umbrella"]:
             sub += f' · {L["ref"]}'
@@ -701,16 +873,25 @@ td.niche{{min-width:180px}}.rk{{color:var(--mute)}}
 .pill{{padding:2px 8px;border-radius:10px}}.pill.good{{background:var(--accs)}}.pill.mid{{background:var(--mid)}}.pill.bad{{background:var(--bad)}}
 ul{{padding-left:20px}}li{{margin:6px 0}}code{{background:var(--line);padding:1px 5px;border-radius:4px;font-size:13px}}
 table.small{{font-size:13.5px}}.tbl.narrow{{max-width:620px}}.hbar{{width:160px;height:6px;background:var(--line);border-radius:3px}}.hbar span{{display:block;height:100%;background:var(--acc);border-radius:3px}}
+.rel{{font-size:10px}}.rel.solid{{color:#2f8f5b}}.rel.fair{{color:#c9932b}}.rel.thin{{color:#c4553f}}
+.conf{{padding:2px 10px;border-radius:10px}}.conf.high{{background:var(--accs)}}.conf.mid{{background:var(--mid)}}.conf.low{{background:var(--bad)}}
+.card.wide{{grid-column:1/-1}}.card.wide .v{{font-size:17px;font-weight:600}}
+.mapbox{{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:8px;overflow-x:auto}}.omap{{display:block;width:100%;min-width:560px;height:auto}}
+.omap .grid{{stroke:var(--line)}}.omap .med{{stroke:var(--mute);stroke-dasharray:4 4}}.omap .ax{{fill:var(--mute);font-size:11px}}
+.omap .ci{{stroke:var(--acc);stroke-width:2;opacity:.45}}.omap .dot{{fill:var(--acc);fill-opacity:.35;stroke:var(--acc);stroke-width:1.5}}
+.omap .dot.empty{{fill:none}}.omap .lb{{fill:var(--ink);font-size:11.5px;paint-order:stroke;stroke:var(--card);stroke-width:3px}}
 .two{{display:grid;grid-template-columns:1fr 1fr;gap:16px}}@media(max-width:760px){{.two{{grid-template-columns:1fr}}}}
 </style></head><body><div class="wrap">
 <h1>{title}</h1>
 <div class="meta">{L['snapshot']} {esc(data['snapshot_date'][:10])} · {esc(data.get('source', ''))}</div>
 {f'<div class="cards">{cards}</div>' if cards else ''}
 {section('findings', L['findings'])}
+{decision_html(decision(rows), ins, L)}
 <h2>{L['ranking']}</h2>
 <div class="tbl"><table><thead><tr><th class="num rk">#</th><th>{L['col_niche']}</th><th class="num">{L['col_demand']}</th><th class="num">{L['col_avgp']}</th><th class="num">{L['col_low']}</th><th class="num">{L['col_slots']}</th><th class="num">{L['col_rate']}</th><th class="num">{L['col_fixed']}</th>{delta_th}<th class="num">{L['col_score']}</th></tr></thead>
 <tbody>{''.join(trs)}</tbody></table></div>
-<p class="meta">{L['legend']}{(' ' + L['legend_est']) if any(est_text(r, L) or filled_text(r, L) for r in rows) else ''}</p>
+<p class="meta">{L['legend']}{(' ' + L['legend_est']) if any(est_text(r, L) or filled_text(r, L) for r in rows) else ''} {L['legend_rel']}</p>
+{opportunity_svg(rows, L)}
 {extras_html(data, L)}
 {safe_html(ins.get('changes_html', ''))}
 {f'<div class="two">{side}</div>' if side else ''}
@@ -734,6 +915,7 @@ def render_md(rows, data, ins, lang, path, has_prev):
             out.extend([f"## {head}", ""] + [f"- {md_text(x)}" for x in ins[key]] + [""])
 
     bullets("findings", L["findings"])
+    out.extend(decision_md(decision(rows), ins, L))
     head = ["#", L["col_niche"], L["col_demand"], L["col_avgp"], L["col_low"], L["col_slots"], L["col_rate"], L["col_fixed"]]
     if has_prev:
         head.append(L["col_delta"])
@@ -758,6 +940,8 @@ def render_md(rows, data, ins, lang, path, has_prev):
             low = f"{round(r['low_comp_share'] * 100)}%"
             if r.get("low_ci"):
                 low += f" ({r['low_ci'][0]}–{r['low_ci'][1]}%, n={r['sample_n']})"
+                if reliability(r) == "thin":
+                    low += f", {L['rel_thin']}"
         slots = fmt(r["open_slots_wk"])
         if r["low_quality_share"] is not None:
             slots += f" ({L['qual'].format(s=round(r['low_quality_share'] * 100), w=r['quality_slots_wk'])})"

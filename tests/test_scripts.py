@@ -275,6 +275,73 @@ class SampleTests(unittest.TestCase):
                 self.assertNotIn("<script", stem.with_suffix(".html").read_text(encoding="utf-8").lower())
 
 
+def row(name, score, n=20, ci=(30, 50), demand=20.0, low=0.4, rate=20.0, **extra):
+    r = {"name": name, "score": score, "sample_n": n, "low_ci": ci, "demand_wk": demand, "low_comp_share": low,
+         "hourly_median": rate, "hourly_n": 5, "fixed_n": 0, "open_slots_wk": round(demand * low, 1), "umbrella": False}
+    r.update(extra)
+    return r
+
+
+class ReportTests(unittest.TestCase):
+    def test_reliability(self):
+        self.assertEqual(analyze.reliability(row("a", 1, n=20, ci=(30, 55))), "solid")
+        self.assertEqual(analyze.reliability(row("a", 1, n=20, ci=(20, 60))), "fair")
+        self.assertEqual(analyze.reliability(row("a", 1, n=5)), "thin")
+
+    def test_decision_confidence(self):
+        d = analyze.decision([row("A", 90), row("B", 60), row("C", 40)])
+        self.assertEqual((d["best"]["name"], d["conf"], d["ties"]), ("A", "high", []))
+        d = analyze.decision([row("A", 90), row("B", 85), row("C", 82)])
+        self.assertEqual(d["conf"], "low")                                   # three-way tie
+        d = analyze.decision([row("A", 90, n=10), row("B", 50)])
+        self.assertEqual(d["conf"], "mid")
+        self.assertIsNone(analyze.decision([row("A", None)]))
+
+    def test_opportunity_map(self):
+        rows = [row(f"N{i}", 50 + i, demand=5 * (i + 1), rate=10 + i) for i in range(4)]
+        svg = analyze.opportunity_svg(rows, analyze.LABELS["en"])
+        self.assertEqual(svg.count("<circle"), 4)
+        self.assertEqual(analyze.opportunity_svg(rows[:2], analyze.LABELS["en"]), "")
+
+
+class TrendTests(unittest.TestCase):
+    def test_series_and_change(self):
+        import trend
+        a = [row("Klaviyo", 50, demand=40, ci=(20, 40), title="klaviyo"), row("Tiny", 40, demand=3, title="tiny")]
+        b = [row("Klaviyo", 50, demand=60, ci=(50, 70), low=0.6, title="Klaviyo"), row("Tiny", 40, demand=4.5, title="tiny")]
+        dates, ser = trend.series([("2026-12-08", b), ("2026-12-01", a)])
+        self.assertEqual(dates, ["2026-12-01", "2026-12-08"])
+        c = trend.change(ser["klaviyo"]["points"])
+        self.assertEqual((c["pct"], c["trend"]), (50, "up"))
+        self.assertTrue(c["low"]["proven"])
+        self.assertEqual(trend.change(ser["tiny"]["points"])["trend"], "flat")  # +50% but only 1.5 jobs/week
+
+    def test_spark_shared_scale(self):
+        import trend
+        flat = trend.spark([{"demand_wk": 100}, {"demand_wk": 99}])
+        self.assertIn("M4.0,15.0 L116.0,15", flat)
+
+
+class MergeTests(unittest.TestCase):
+    def test_merge_dedupes_and_strips(self):
+        import merge
+        plan = {"snapshot_date": iso(0), "niche": "T", "niches": [{"name": "A", "title": "a"}, {"name": "B", "title": "b"}]}
+        j = {"h": "0123456789", "created": iso(4), "tier": "<5", "budget": "-", "url": "https://x", "client":
+             {"verified": True, "spent": "$12,345", "name": "Acme"}}
+        parts = {"a": {"title": "a", "velocity": [[5, iso(4)]], "jobs": [j, {"h": "RAWID", "created": iso(1)}], "done": True},
+                 "b": {"title": "b", "jobs": [dict(j, budget="$400", tier="")], "done": False}}
+        snap, problems = merge.merge(plan, parts)
+        self.assertEqual(len(snap["jobs"]), 1)
+        job_ = snap["jobs"][0]
+        self.assertEqual(job_["queries"], ["a", "b"])
+        self.assertEqual(job_["budget"], "$400")                  # a missing value is filled from the other part
+        self.assertNotIn("url", job_)
+        self.assertEqual(job_["client"], {"verified": True})
+        self.assertGreaterEqual(len(problems), 3)
+        rows, _ = merge.status(plan, parts)
+        self.assertEqual([r[1] for r in rows], ["done", "partial"])
+
+
 class PremiumTests(unittest.TestCase):
     def test_parsers(self):
         self.assertEqual(premium.parse_rate("$40.00–75.00/hr"), (40.0, 75.0))

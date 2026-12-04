@@ -24,6 +24,9 @@ that finds sub-niches paying well above the market rate (measured market median,
 ranges and fixed budgets compared with a peer deliverable, a `rate_min` feed of high-paying jobs).
 A **sample** mode answers questions about one service's jobs (what clients order together with it,
 price per deliverable, why some jobs get few proposals): Claude labels the jobs, a script counts.
+A **trend** script joins several snapshots into a series, and long runs can be collected by subagents
+into per-query checkpoint files that a merge script turns into one snapshot. Reports open with a
+decision summary (with a rule-based confidence level) and an opportunity map.
 
 ## Requirements
 
@@ -43,6 +46,8 @@ upwork-niche-demand/
 ├── scripts/analyze.py       metrics, ranking, CSV + HTML + Markdown report (en/ru/uk)
 ├── scripts/premium.py       premium mode: pay vs market median, CSV + HTML report
 ├── scripts/sample.py        sample mode: tables of labelled jobs (shares, pay, price per unit)
+├── scripts/trend.py         series across snapshots: demand and competition per sub-niche
+├── scripts/merge.py         run-folder status and merge of per-query part files
 ├── scripts/jobhash.py       one-way job-ID hashes for closure tracking
 ├── scripts/common.py        shared helpers (sanitizer, CSV guard, tiers, budgets, Wilson interval)
 ├── references/              connector quirks, file schemas, closure method, benchmarks, sub-niche maps
