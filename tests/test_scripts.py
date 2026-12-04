@@ -74,9 +74,9 @@ class CommonTests(unittest.TestCase):
         self.assertEqual(common.utc("2026-12-03T12:00:00"), SNAP)
 
     def test_jobhash_is_short_and_stable(self):
-        h = jobhash.short_hash("2128209555758477911")
-        self.assertEqual(h, jobhash.short_hash("2128209555758477911"))
-        self.assertNotIn("2128209555758477911", h)
+        h = jobhash.short_hash("1000000000000000001")
+        self.assertEqual(h, jobhash.short_hash("1000000000000000001"))
+        self.assertNotIn("1000000000000000001", h)
 
 
 class VelocityTests(unittest.TestCase):
