@@ -22,6 +22,7 @@ Use these to answer "is this a lot?" and to spot seasonality: compare a new run 
 | 2026-12-02 | `digital marketing` | ≈62 |
 | 2026-12-02 | `automation` | ≈320 |
 | 2026-12-02 | `ecommerce` | ≈180 |
+| 2026-12-04 | `automation` | ≈305 |
 
 ## Selected sub-niches (jobs / week; share of mature jobs under 15 proposals)
 
@@ -45,6 +46,17 @@ Use these to answer "is this a lot?" and to spot seasonality: compare a new run 
 | 2026-12-02 | `amazon` | ≈104 | 50% | hires fast, many token budgets |
 | 2026-12-02 | `tiktok shop` | ≈49 | 67% | |
 | 2026-12-03 | `static ads` | ≈18 | 36% (n=25, with `ad designer`) | ≈35/week with `ad designer` jobs for Meta; ≈$20/h, $6–25 per static |
+| 2026-12-04 | `ai marketing` | ≈123 | 40% (n=10) | fresh probe; deep probe ≈73; mostly AI video and UGC creators |
+| 2026-12-04 | `ai content` | ≈76 | 40% (n=15) | hires fast (half-life ≈8 days); noisy title match |
+| 2026-12-04 | `marketing automation` | ≈14 | 40% (n=15) | ≈$28/h (n=10) |
+| 2026-12-04 | `ai agent` | ≈76 | 0% (n=12) | ≈$38/h (n=4) |
+| 2026-12-04 | `ai automation` | ≈122 | 0% (n=10) | 30% already hired or offered |
+| 2026-12-04 | `chatbot` | ≈36 | 0% (n=12) | ≈$43/h (n=9); hires fast |
+| 2026-12-04 | `gohighlevel` | ≈86 | 10% (n=10) | fresh probe, hires fast (half-life ≈12 days) |
+| 2026-12-04 | `n8n` | ≈38 | 0% (n=12) | 42% already hired or offered |
+| 2026-12-04 | `voice ai` | ≈28 | 0% (n=2) | thin sample |
+| 2026-12-04 | `workflow automation` | ≈17 | 0% (n=6) | |
+| 2026-12-04 | `zapier` | ≈6 | 0% (n=7) | |
 
 ## Typical ranges seen so far
 
