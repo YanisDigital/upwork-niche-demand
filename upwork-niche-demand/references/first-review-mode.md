@@ -23,7 +23,7 @@ A cheap job is only useful if the client closes it and leaves a review. So the s
 
 | Group | Rule |
 |---|---|
-| **Skip** | all slots already hired; an offer already made; payment unverified; region-locked ("US/Canada only", often an account-rental scheme); commission or affiliate pay; research interviews and voice recording instead of work; budget above the cap; open 3 weeks with nobody hired; a client with ≤2 jobs and a week-old post; off-topic for `--keywords`; more than two weaknesses at once |
+| **Skip** | all slots already hired; an offer already made; payment unverified (the connector omits `verification_status` then); client rating below 3.5; region-locked ("US/Canada only", often an account-rental scheme); commission or affiliate pay; research interviews and voice recording instead of work; budget above the cap; open 3 weeks with nobody hired; a client with ≤2 jobs and a week-old post; off-topic for `--keywords`; more than two weaknesses at once |
 | **Backup** | one or two weaknesses: 50+ proposals, token budget, thin client history (<5 jobs), reviews on <40% of posted jobs, client rating <4.5, hourly pay (the review comes after the first paid weeks) |
 | **Best** | open slot, verified payment, ≥5 jobs posted, reviews on ≥40% of them, rating ≥4.5, budget within the cap, under 50 proposals |
 

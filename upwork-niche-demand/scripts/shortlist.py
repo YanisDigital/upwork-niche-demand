@@ -23,6 +23,7 @@ TIER_MID = {"Fewer than 5": 2.5, "<5": 2.5, "5 to 10": 7.5, "5-10": 7.5, "10 to 
 MIN_POSTED_BEST = 5        # client history needed to trust "will leave a review"
 MIN_REVIEW_RATE = 0.4      # reviews / posted jobs
 MIN_RATING = 4.5           # when the client has a rating at all
+BAD_RATING = 3.5           # below this, skip outright
 STALE_DAYS = 21            # open this long with nobody hired = probably dead
 NO_HISTORY_STALE_DAYS = 7  # a client with almost no history and a week-old job
 TOKEN_FIXED = 20           # fixed budgets under this are "token": do it only as a tiny scoped job
@@ -118,8 +119,10 @@ def evaluate(job, today, max_fixed, max_hourly, keywords):
     for pat, why in RED_FLAGS:
         if re.search(pat, text):
             skip.append(why)
-    if c.get("verification_status") not in (None, "VERIFIED"):
+    if c.get("verification_status") != "VERIFIED":  # the connector omits the field when payment is unverified
         skip.append("payment not verified")
+    if rating is not None and rating < BAD_RATING:
+        skip.append(f"client rating {rating}: freelancers report bad experiences")
     if age > STALE_DAYS and not act.get("total_hired"):
         skip.append(f"open {age:.0f} days with nobody hired")
     if posted <= 2 and age > NO_HISTORY_STALE_DAYS:
