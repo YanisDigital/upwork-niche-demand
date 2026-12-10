@@ -7,6 +7,9 @@ Usage:
 Writes <out>/upwork_premium_niches_<date>.csv, .html and .md and prints the table.
 Hourly rates and fixed budgets are both used. Standard library only. See references/premium-mode.md for the method and the input format.
 """
+import sys
+if hasattr(sys.stdout, "reconfigure"):  # Windows consoles default to a legacy codepage and choke on Cyrillic notes
+    sys.stdout.reconfigure(encoding="utf-8")
 import argparse
 import csv
 import json

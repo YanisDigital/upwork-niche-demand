@@ -7,6 +7,9 @@ Usage:
 Writes <out>/upwork_niche_demand_<date>.csv and .html and prints the ranked table.
 Standard library only. See references/snapshot-schema.md for input formats.
 """
+import sys
+if hasattr(sys.stdout, "reconfigure"):  # Windows consoles default to a legacy codepage and choke on Cyrillic notes
+    sys.stdout.reconfigure(encoding="utf-8")
 import argparse
 import copy
 import csv
@@ -21,6 +24,7 @@ from common import (LOW_LIMIT, TIER_MID, age_days, credible, csv_safe, esc, is_l
 
 WEIGHTS = {"demand": 0.45, "low": 0.35, "pay": 0.20}
 MIN_SCORED = 5  # fewer ranked rows than this -> no composite score
+MIN_PROBE_DAYS = 2.0  # velocity probes younger than this are ignored
 DECAY_FLAG = 0.20  # deepest probe >20% below the freshest one -> niche hires fast, demand under-counted
 MIN_TRACKED = 5  # fewer re-checkable tracked jobs than this -> no closure rate
 MAX_CLOSED_SHARE = 0.95  # cap on the share gone when turning a re-check into a closing rate
@@ -169,7 +173,7 @@ def weekly_velocity(points, snapshot):
     pts = []
     for offset, iso in points:
         days = (snapshot - _utc(iso)).total_seconds() / 86400
-        if days > 0.5:
+        if days >= MIN_PROBE_DAYS:  # a probe younger than this is too noisy: it inflated demand 1.5-2x in testing
             pts.append((days, offset / days * 7))
     pts.sort()  # youngest probe first
     if not pts:
@@ -226,7 +230,7 @@ def estimate_rate(points, snapshot, lam=None):
     pts = []
     for offset, iso in points:
         days = (snapshot - _utc(iso)).total_seconds() / 86400
-        if days >= 2.0 and offset > 0:  # probes younger than two days are too noisy
+        if days >= MIN_PROBE_DAYS and offset > 0:
             pts.append((days, float(offset)))
     pts.sort()
     # Two probes fix both unknowns exactly, so noise passes straight through: ask for a wider spread then.

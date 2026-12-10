@@ -13,6 +13,22 @@ TIER_MID = {"<5": 2.5, "5-10": 7.5, "10-15": 12.5, "15-20": 17.5, "20-50": 35.0,
 LOW_LIMIT = 15  # fewer than 15 proposals = a realistic chance to be noticed
 
 
+def norm_tier(t):
+    """Tier as the connector words it ("Fewer than 5", "15 to 20", "50+") -> the short form used in snapshots.
+
+    Short forms and exact counts pass through unchanged, so snapshots in either format keep working.
+    """
+    t = str(t).strip().replace("\u2013", "-")
+    if re.fullmatch(r"(?i)(fewer than|less than|under) *5", t):
+        return "<5"
+    m = re.fullmatch(r"(\d+) *(?:to|-) *(\d+)", t)
+    if m:
+        return f"{m.group(1)}-{m.group(2)}"
+    if re.fullmatch(r"(?i)(50 *\+|more than 50|over 50)", t):
+        return "50+"
+    return t
+
+
 # --- Output safety -------------------------------------------------------------------------
 # Insights text is written by Claude after reading job posts, which are untrusted third-party
 # content. Allow only simple formatting markup in the report so nothing copied from a post can
@@ -92,7 +108,7 @@ def md_text(s):
 # --- Proposal tiers and dates ---------------------------------------------------------------
 def tier_value(t):
     """Tier string or exact count string -> estimated proposals."""
-    t = str(t).strip()
+    t = norm_tier(t)
     if t in TIER_MID:
         return TIER_MID[t]
     return float(t)  # exact count from Freelancer Plus

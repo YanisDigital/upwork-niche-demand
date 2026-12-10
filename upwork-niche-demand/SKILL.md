@@ -60,7 +60,7 @@ There is no total-count field, but `cursor` is a plain numeric offset. So reques
 velocity (jobs/week) = N / age_in_days * 7
 ```
 
-Pick N so the job lands **3–12 days** old (busy niches N≈30–80, small ones N≈5–20). Use 2–3 probes per sub-niche at **different depths** (one near 3–4 days, one near 8–12): they agree within ~±10% in a normal niche. Every 10-job page you fetch in step 4 also gives a free probe (the last job's date at offset+10).
+Pick N so the job lands **3–12 days** old (busy niches N≈30–80, small ones N≈5–20). Use 2–3 probes per sub-niche at **different depths** (one near 3–4 days, one near 8–12): they agree within ~±10% in a normal niche. Probes younger than 2 days are ignored by the script: a job that fresh has not yet shown how many peers will be hired away, and such probes inflated demand 1.5–2× in testing. Every 10-job page you fetch in step 4 also gives a free probe (the last job's date at offset+10).
 
 Never use a `featured: true` job as a probe (promoted jobs can sit out of date order); probe the next offset. When a platform was renamed, probe both names (`meta ads` and `facebook ads`): one name alone understated Meta Ads about 5× in testing.
 

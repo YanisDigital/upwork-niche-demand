@@ -9,6 +9,9 @@ A demand change is called real only above the probe noise (25% and 3 jobs/week);
 only when the 90% intervals of the first and last snapshot do not overlap. Writes
 <out>/upwork_trend_<topic>_<first>_<last>.html, .md and .csv. Standard library only.
 """
+import sys
+if hasattr(sys.stdout, "reconfigure"):  # Windows consoles default to a legacy codepage and choke on Cyrillic notes
+    sys.stdout.reconfigure(encoding="utf-8")
 import argparse
 import csv
 import json

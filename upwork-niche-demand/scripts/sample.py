@@ -9,6 +9,9 @@ proposals); this script does every count, share, interval and median, so the num
 whoever runs it. Competition uses mature jobs only (3-14 days old). Writes
 <out>/upwork_sample_<slug>_<date>.html, .md and .csv. Standard library only. Format: references/sample-mode.md.
 """
+import sys
+if hasattr(sys.stdout, "reconfigure"):  # Windows consoles default to a legacy codepage and choke on Cyrillic notes
+    sys.stdout.reconfigure(encoding="utf-8")
 import argparse
 import csv
 import json

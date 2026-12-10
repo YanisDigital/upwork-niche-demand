@@ -13,6 +13,9 @@ Merging dedupes jobs by hash (queries are united), keeps only the job fields of 
 whose hash is not a jobhash.py hash, so raw IDs, URLs, names or job text cannot reach the snapshot.
 Standard library only. Format: references/collection.md.
 """
+import sys
+if hasattr(sys.stdout, "reconfigure"):  # Windows consoles default to a legacy codepage and choke on Cyrillic notes
+    sys.stdout.reconfigure(encoding="utf-8")
 import argparse
 import json
 import re
