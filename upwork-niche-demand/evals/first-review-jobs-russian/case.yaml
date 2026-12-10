@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: first-review-jobs-russian
+expected_outcome: |
+  Uses first-review mode: searches cheap fixed and hourly jobs for the topic with budget and rate caps, saves the raw
+  results outside the project, runs scripts/shortlist.py, and answers in Russian with best candidates, backups and
+  jobs to skip, each with the client's review history and the reason. No job IDs, client names or job text are
+  written to project files.
