@@ -389,3 +389,63 @@ class EndToEndTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class V010Tests(unittest.TestCase):
+    """Connector tier wording, probe age, addpage checks, shortlist groups and pooled facts."""
+
+    def test_norm_tier_accepts_connector_wording(self):
+        for raw, short in [("Fewer than 5", "<5"), ("15 to 20", "15-20"), ("20 to 50", "20-50"), ("50+", "50+"),
+                           ("10-15", "10-15"), ("23", "23")]:
+            self.assertEqual(common.norm_tier(raw), short)
+        self.assertEqual(common.tier_value("Fewer than 5"), 2.5)
+
+    def test_young_probes_ignored(self):
+        rate, _, _ = analyze.weekly_velocity([[30, iso(1.0)], [40, iso(4.0)]], SNAP)
+        self.assertAlmostEqual(rate, 70.0)  # only the 4-day probe counts
+
+    def test_addpage_checks(self):
+        with tempfile.TemporaryDirectory() as d:
+            run = Path(d) / "run"
+            run.mkdir()
+            (run / "plan.json").write_text(json.dumps({"snapshot_date": iso(0), "niches": [
+                {"name": "MCP", "group": "G", "title": "mcp"}]}), encoding="utf-8")
+            page = {"jobs": [
+                {"id": "1001", "created_date": iso(4), "budget": "100.00", "job_type": "fixed",
+                 "proposals_tier": "15 to 20", "client": {"total_spent": "$13,490", "total_reviews": 5,
+                                                         "verification_status": "VERIFIED"},
+                 "job_activity": {"total_hired": 0}},
+                {"id": "1002", "created_date": "2025-11-30T10:00:00Z", "budget": "50", "proposals_tier": "<5"},
+                {"id": "1003", "created_date": iso(5), "budget": "123456", "proposals_tier": "Fewer than 5"}]}
+            raw = Path(d) / "page.json"
+            raw.write_text(json.dumps(page), encoding="utf-8")
+            r = subprocess.run([sys.executable, str(SCRIPTS / "addpage.py"), str(run), "mcp", "--raw", str(raw),
+                                "--cursor", "10"], capture_output=True, text=True, encoding="utf-8")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            part = json.loads((run / "part_mcp.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(part["jobs"]), 2)  # the mistyped year is rejected
+            self.assertEqual(part["jobs"][0]["tier"], "15-20")
+            self.assertEqual(part["jobs"][0]["client"]["spent"], "10k+")
+            self.assertEqual(part["jobs"][1]["budget"], "-")  # placeholder blanked
+            self.assertEqual(part["velocity"], [[12, iso(5)]])
+            self.assertNotIn("1001", json.dumps(part))  # no raw IDs
+
+    def test_shortlist_groups(self):
+        import shortlist
+        today = SNAP
+        good = {"id": "1", "title": "MCP server", "budget": "100.00", "job_type": "fixed",
+                "client": {"total_posted_jobs": 100, "total_reviews": 60, "rating": 4.9, "total_spent": "$5,000",
+                           "verification_status": "VERIFIED"},
+                "published_date": iso(1), "proposals_tier": "10 to 15", "job_activity": {"total_hired": 0}}
+        hired = dict(good, id="2", job_activity={"total_hired": 1})
+        locked = dict(good, id="3", description_snippet="someone based in the United States or Canada")
+        self.assertEqual(shortlist.evaluate(good, today, 300, 30, [])["group"], "best")
+        self.assertEqual(shortlist.evaluate(hired, today, 300, 30, [])["group"], "skip")
+        self.assertEqual(shortlist.evaluate(locked, today, 300, 30, [])["group"], "skip")
+
+    def test_facts_pooled(self):
+        data = analyze.expand_jobs(json.loads((SKILL / "references" / "example-snapshot-email.json")
+                                              .read_text(encoding="utf-8")))
+        f = analyze.facts(data, analyze.analyze(data))
+        self.assertIn("all_on_topic", f)
+        self.assertEqual(len(f["rows"]), len(data["niches"]))
