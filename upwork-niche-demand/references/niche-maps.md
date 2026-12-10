@@ -33,6 +33,31 @@ Rules of thumb from testing:
 
 Result summary of that run (for calibration): cold email/outbound had the best competition (42% of mature jobs <15 proposals, none with 50+). Klaviyo and GoHighLevel had the most volume but the heaviest competition (Klaviyo 35% of jobs at 50+). Jobs requiring German or French had <5–10 proposals even after a week.
 
+## Example: AI and LLM services (tested 2026-12-10)
+
+Almost every job now mentions AI, so the map has to separate jobs where **AI is the subject of the work** (build, set up, improve or teach an LLM system) from jobs where AI is only **the freelancer's tool** (a video editor "who works in Claude", a web developer "using Claude Code"). Mark the second kind `off: true`; read the description, not just the title. Rough jobs/week below are after removing off-topic jobs; "off" is the share of read jobs marked off-topic.
+
+| Sub-niche | Title query | Jobs/week | Off | Noise |
+|---|---|---|---|---|
+| AI automation | `ai automation` | ≈140 | 10% | mostly CRM / n8n / GoHighLevel with an AI step |
+| AI agents | `ai agent` | ≈80 | 35% | sales and cold-calling roles "for an AI startup", testers |
+| AI engineer / developer | `ai engineer` | ≈60 | 35% | long-term product roles; some ML / computer vision |
+| AI integration | `ai integration` | ≈30 | 5% | clean |
+| Claude | `claude` | ≈25–30 core | 65% | editors, designers, web devs who must use Claude or Claude Code |
+| Voice AI | `voice ai` | ≈25 | 60% | voice recording for model training, cold callers |
+| RAG | `rag` | ≈20 | 10% | usually part of a larger product |
+| AI chatbots | `ai chatbot` | ≈13 | 5% | template posts from new accounts with no history |
+| OpenAI / GPT | `openai` | ≈10 | 0% | clean |
+| MCP servers | `mcp` | ≈10 | 20% | research interviews, directory submissions |
+| ChatGPT | `chatgpt` | ≈8 | 40% | GEO/AEO (AI-search SEO) is a third of it |
+| LangChain | `langchain` | ≈3 | 0% | small fixes, $10–50 |
+| Prompt engineering | `prompt engineer` | ≈2 | 40% | half is image / video prompts |
+| Fine-tuning | `fine tuning` | <1 | 50% | "fine-tune my website / ads / book" |
+| AI training (adjacent) | `ai trainer` | ≈18 | 80% | account-rental "US-only partner" posts; legal part is domain experts and speech data |
+| LLM (umbrella) | `llm` | ≈37 | 10% | reference row only |
+
+Lesson: a tool name in the title (Claude, ChatGPT, Figma, Canva…) is a hiring filter far more often than the subject. Expect 40–65% off-topic for tool-name queries and budget an extra page.
+
 ## Starter maps for other niches (untested; probe and adjust)
 
 - **SEO**: `seo`, `technical seo`, `link building`, `local seo`, `shopify seo`, `seo content`, `keyword research`, `schema`, `wordpress seo`, `geo`/`aeo` (AI search), adjacent: `content writer`.

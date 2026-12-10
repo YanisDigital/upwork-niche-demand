@@ -19,8 +19,8 @@ import re
 import statistics
 from pathlib import Path
 
-from common import (LOW_LIMIT, TIER_MID, age_days, credible, csv_safe, esc, is_low, md_text,  # noqa: F401
-                    safe_html, tier_value, utc as _utc, wilson)
+from common import (LOW_LIMIT, TIER_MID, age_days, credible, csv_safe, esc, is_low, is_mature, md_text,  # noqa: F401
+                    parse_budget, safe_html, tier_value, utc as _utc, wilson)
 
 WEIGHTS = {"demand": 0.45, "low": 0.35, "pay": 0.20}
 MIN_SCORED = 5  # fewer ranked rows than this -> no composite score
@@ -980,6 +980,63 @@ def render_md(rows, data, ins, lang, path, has_prev):
     Path(path).write_text("\n".join(out).rstrip() + "\n", encoding="utf-8")
 
 
+def _quartiles(vals):
+    if not vals:
+        return None
+    v = sorted(vals)
+    q = lambda f: round(v[min(len(v) - 1, int(f * len(v)))], 1)  # noqa: E731
+    return {"n": len(v), "q1": q(0.25), "median": round(statistics.median(v), 1), "q3": q(0.75)}
+
+
+def facts(data, rows):
+    """Numbers for the insights file, pooled over all on-topic jobs (umbrella-only jobs excluded, each job once).
+
+    Every figure an insights card or finding quotes should come from here or from the table, so the text never
+    rests on mental arithmetic. Pooled shares mix sub-niches of different size: quote them as "of the jobs read".
+    """
+    snap = _utc(data["snapshot_date"])
+    sub_q = {n.get("title") for n in data["niches"]
+             if not (n.get("umbrella") or str(n.get("group", "")).strip().lower() in UMBRELLA_WORDS)}
+    seen, on, off = set(), [], 0
+    for j in data.get("jobs") or []:
+        if not sub_q & set(j.get("queries") or []) or (j.get("h") or id(j)) in seen:
+            continue
+        seen.add(j.get("h") or id(j))
+        if j.get("off"):
+            off += 1
+        else:
+            on.append(j)
+    mature = [j for j in on if is_mature(j, snap)]
+    open_m = [j for j in mature if j.get("filled") != "hired"]
+
+    def shares(js):
+        n = len(js)
+        if not n:
+            return {"n": 0}
+        k = sum(is_low(j["tier"]) for j in js)
+        return {"n": n, "under15": k, "under15_pct": round(k / n * 100), "under15_ci90": wilson(k, n),
+                "over50_pct": round(sum(tier_value(j["tier"]) >= 50 for j in js) / n * 100),
+                "20_50_pct": round(sum(35 <= tier_value(j["tier"]) < 50 for j in js) / n * 100)}
+    budgets = [parse_budget(j.get("budget")) for j in on]
+    hourly = [b["mid"] for b in budgets if b and b["kind"] == "hourly"]
+    fixed = [b["value"] for b in budgets if b and b["kind"] == "fixed"]
+    cred = [credible(j) for j in on]
+    return {
+        "snapshot_date": data["snapshot_date"],
+        "jobs_read": len(seen), "off_topic": off, "on_topic": len(on),
+        "all_on_topic": shares(on), "mature_open": shares(open_m),
+        "hired_still_listed_pct": round(sum(j.get("filled") == "hired" for j in mature) / len(mature) * 100) if mature else None,
+        "credible_pct": round(sum(bool(c) for c in cred) / len(cred) * 100) if cred and None not in cred else None,
+        "hourly": _quartiles(hourly) and {**_quartiles(hourly), "under10": sum(x < 10 for x in hourly),
+                                          "40plus": sum(x >= 40 for x in hourly)},
+        "fixed": _quartiles(fixed) and {**_quartiles(fixed), "le100": sum(x <= 100 for x in fixed),
+                                        "ge1000": sum(x >= 1000 for x in fixed)},
+        "rows": [{"name": r["name"], "jobs_wk": r["demand_wk"], "under15": r["low_comp_share"], "ci90": r.get("low_ci"),
+                  "over50": r["share_50plus"], "hourly_median": r["hourly_median"], "fixed_median": r["fixed_median"],
+                  "n": r["sample_n"], "fast_hiring": r["fast_hiring"]} for r in rows],
+    }
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("snapshot")
@@ -987,6 +1044,8 @@ def main():
     ap.add_argument("--previous", help="earlier snapshot JSON to compare against")
     ap.add_argument("--lang", default="en", choices=sorted(LABELS))
     ap.add_argument("--out", default="report")
+    ap.add_argument("--facts", action="store_true",
+                    help="also print pooled numbers (JSON) to quote in the insights file")
     a = ap.parse_args()
 
     data = expand_jobs(json.loads(Path(a.snapshot).read_text(encoding="utf-8")))
@@ -1014,6 +1073,8 @@ def main():
     if not any(r.get("score") is not None for r in rows):
         print(f"\nNote: fewer than {MIN_SCORED} sub-niches with samples, so no composite score. "
               "Compare jobs/week, share <15 (with its interval) and pay directly.")
+    if a.facts:
+        print("\nFACTS " + json.dumps(facts(data, rows), ensure_ascii=False, indent=1))
     print(f"\nWrote {out / (stem + '.html')}, {out / (stem + '.md')} and {out / (stem + '.csv')}")
 
 

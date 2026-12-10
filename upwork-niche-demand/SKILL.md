@@ -74,7 +74,9 @@ A page at the offset where the velocity probe found 3-day-old jobs will straddle
 
 **Fresh jobs are data too:** record every job younger than 3 days that you saw anyway (the first page of a sub-niche, the dropped head of a mature page) as `fresh`: `[created_date, tier]` pairs. They stay out of the competition numbers, but pooled over the run they show how fast proposals arrive (share still under 15 at <6 h, 6–12 h, 12–24 h, 1–3 days) and when jobs are posted (hour, UTC). No extra calls.
 
-**Dead postings:** a job with few proposals is not always an open window; often nobody wants it (token budget, unverified payment, client with no spend history). If the job data shows client signals, add a parallel `quality` list to the snapshot (`true` = credible client: verified payment or spend history, and a budget that isn't a token amount like under $8/h or $100 fixed). The script then reports "low competition AND credible client" per row, and uses it in the score when every ranked row has it. If the connector shows no client signals, skip the field and say so in the caveats.
+**Dead postings:** a job with few proposals is not always an open window; often nobody wants it (token budget, unverified payment, client with no spend history). If the job data shows client signals, add a parallel `quality` list to the snapshot (`true` = credible client: verified payment or spend history, and a budget that isn't a token amount like under $8/h or $100 fixed). The script then reports "low competition AND credible client" per row, and uses it in the score when every ranked row has it. If the connector shows no client signals, skip the field and say so in the caveats. `references/red-flags.md` lists the patterns to mark as off-topic or not credible (account rental, commission-only, research interviews, template posts, duplicates); for tool-named queries (Claude, ChatGPT, Figma…) expect 40–65% of jobs to use the tool rather than sell it (see the AI map in `references/niche-maps.md`).
+
+**Micro-niches:** when a query has fewer than ~30 open jobs in total, read all of them (2–4 pages) instead of the 3–14-day window, which would hold only 1–4 jobs. Report competition on all open jobs, say so in the caveats, and give the demand from the oldest job's date (`velocity_override`).
 
 **Already filled jobs:** search rows carry `job_activity` (`total_hired`, `total_offered`) and `freelancers_to_hire`. Add a parallel `filled` list to the snapshot: `"hired"` when `total_hired` reaches `freelancers_to_hire` (at least 1 when that field is missing), `"offer"` when `total_offered` is above 0, `""` otherwise. A job that has hired is still listed but is not a real window: the script leaves it out of the share <15 and shows the share already filled, a direct sign of fast closing. Skip the field when most rows have no activity record (the response says so in `job_activity_note`).
 
@@ -88,7 +90,7 @@ While reading the jobs, note qualitative signals for the insights: language requ
 
 The connector allows ~12 requests/minute with a burst of 2–3. Send **one or two calls per message**; on `SENSITIVE_RATE_LIMIT_EXCEEDED` just retry the same call. A full run took ~30 calls for 11 sub-niches (about 15 velocity probes and 11 mature-sample pages); add ~10 for second samples of the top niches. Give the user a one-line progress note every ~5 sub-niches.
 
-For a full run, keep the data on disk, not in the conversation: write `data/run_<date>/plan.json` first, then one part file per title query after every page (`"done": false` until finished). `scripts/merge.py data/run_<date>` shows what is done and what is next, so a context reset or a rate-limit stall costs at most one page. Where subagents are available, let one collecting subagent at a time read 3–5 queries, write their part files and return one line each: the main conversation then holds a status table instead of ~200k tokens of raw rows. Run folder format, the subagent brief and its privacy rules are in `references/collection.md`.
+For a full run, keep the data on disk, not in the conversation: write `data/run_<date>/plan.json` first, then one part file per title query after every page (`"done": false` until finished). `scripts/addpage.py` writes it for you: save the raw `find_jobs` response outside the project and run `addpage.py data/run_<date> "<title>" --raw <page.json> --cursor <N>`; it hashes the IDs, normalizes tiers, buckets client spend, adds the page's last job as a velocity probe, and rejects mistyped dates and placeholder budgets. `scripts/merge.py data/run_<date>` shows what is done and what is next, so a context reset or a rate-limit stall costs at most one page. Where subagents are available, let one collecting subagent at a time read 3–5 queries, write their part files and return one line each: the main conversation then holds a status table instead of ~200k tokens of raw rows. Run folder format, the subagent brief and its privacy rules are in `references/collection.md`.
 
 ### 5. Write the snapshot file
 
@@ -108,7 +110,7 @@ python <skill-dir>/scripts/analyze.py data/niches_<date>.json \
 
 It prints the ranked table to stdout (set `PYTHONIOENCODING=utf-8` on Windows) and writes `report/upwork_niche_demand_<date>.html`, `.md` (the same report as Markdown) and `.csv` (`;`-separated, UTF-8 BOM, opens in Excel). With `--previous` it adds a demand and competition change column.
 
-Run it once without `--insights` first to see the numbers, then write the insights from those numbers, then run again. Insights written before seeing the numbers tend to repeat expectations rather than findings.
+Run it once without `--insights` but with `--facts` first: besides the table it prints pooled numbers over all on-topic jobs (share <15 with its interval, share 50+, hourly and fixed quartiles, share of hired-but-listed jobs) and each row's key figures as JSON. Write the insights from those numbers, quoting them as printed (no mental arithmetic, no comparisons with earlier runs unless taken from `references/benchmarks.md`), then run again with `--insights`. Insights written before seeing the numbers tend to repeat expectations rather than findings.
 
 ### 7. Interpret honestly
 
@@ -150,6 +152,8 @@ Reply in the user's language with: the link to the HTML report, a compact table 
 - `scripts/sample.py`: sample mode; tables of labelled jobs (shares, pay, price per unit, competition) as HTML + Markdown + CSV (en/ru/uk).
 - `scripts/trend.py`: joins 2+ snapshots into a series per sub-niche (demand, competition, pay), HTML + Markdown + CSV.
 - `scripts/merge.py`: run folder status and merge of per-query part files into a snapshot v2, with a privacy whitelist.
+- `scripts/addpage.py`: writes one search page into a part file (raw connector JSON or pipe rows), with date, tier and budget checks.
+- `references/red-flags.md`: patterns that make a job off-topic or not credible, and cheap-but-legitimate cases.
 - `references/collection.md`: run folder, part files, resuming after a reset, the collecting subagent's brief.
 - `scripts/common.py`: shared helpers (HTML sanitizer, CSV guard, tiers, dates, budgets, credible-client rule, Wilson interval).
 - `references/first-review-mode.md`: first-review mode steps, grouping rules and offer tips.
